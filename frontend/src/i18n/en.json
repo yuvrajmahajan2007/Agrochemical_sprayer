@@ -1,0 +1,49 @@
+{
+  "brand": "SprayBot",
+  "tagline": "Autonomous Precision Agricultural Spraying System",
+  "nav": {
+    "dashboard": "Dashboard",
+    "scan": "Precision Scan",
+    "history": "History & Logs",
+    "logout": "Logout",
+    "login": "Login",
+    "register": "Register"
+  },
+  "scan": {
+    "title": "Precision Crop Health & Spray Scan",
+    "subtitle": "Capture leaf camera feed or upload sample to trigger the 6-stage AI decision pipeline.",
+    "upload_btn": "Upload Leaf Image",
+    "capture_btn": "Capture From Camera",
+    "analyzing": "Analyzing 6-Stage Pipeline...",
+    "stage_1": "1. Plant Mask (ExG)",
+    "stage_2": "2. Crop Classifier",
+    "stage_3": "3. Disease Diagnostics",
+    "stage_4": "4. Masked Grad-CAM",
+    "stage_5": "5. Area Calculation",
+    "stage_6": "6. Actuator Decision"
+  },
+  "results": {
+    "heading": "Diagnostic & Actuator Result",
+    "crop_detected": "Identified Crop",
+    "disease_detected": "Condition / Disease",
+    "confidence": "AI Confidence",
+    "plant_coverage": "Plant Canopy Coverage",
+    "affected_area": "Infected Leaf Area",
+    "severity": "Severity Level",
+    "actuator_status": "Actuator / Nozzle",
+    "spray_duration": "Spray Duration",
+    "spray_volume": "Chemical Volume",
+    "spray_on": "OPEN (SPRAYING)",
+    "spray_off": "CLOSED (NO SPRAY)",
+    "original_view": "Original Image",
+    "mask_view": "Stage 1 Plant Mask",
+    "overlay_view": "Stage 4 Masked Grad-CAM",
+    "alert_no_plant": "No vegetative plant detected in camera frame (coverage < 2.0%). Actuator locked."
+  },
+  "dashboard": {
+    "total_scans": "Total Scans Processed",
+    "diseases_detected": "Infections Detected",
+    "chemical_saved": "Chemical Saved vs Blanket",
+    "quick_scan_btn": "Start New Scan"
+  }
+}

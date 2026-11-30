@@ -1,0 +1,26 @@
+# SprayBot Backend - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# Web framework
+flask>=3.0
+flask-cors>=4.0
+gunicorn>=21.2
+
+# ML / Inference (CPU-only for cloud deployment)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+
+# Image processing
+opencv-python-headless>=4.8
+numpy>=1.24
+Pillow>=10.0
+
+# Auth & Security
+Werkzeug>=3.0
+
+# Hardware simulation (optional — virtual mode if unavailable)
+pyserial>=3.5
+
+# HTTP client (for health checks / testing)
+requests>=2.31

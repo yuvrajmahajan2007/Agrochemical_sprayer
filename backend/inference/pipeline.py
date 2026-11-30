@@ -1,0 +1,161 @@
+"""Main 6-Stage Pipeline Orchestrator for SprayBot."""
+
+import base64
+from pathlib import Path
+from typing import Dict, Any, Optional
+import cv2
+import numpy as np
+
+from backend.config import MODELS_DIR, MIN_PLANT_PIXEL_RATIO, CONFIDENCE_FLOOR
+from .segmenter import segment_plant_exg
+from .classifiers import ModelManager, CLASS_MAPPINGS, TREATMENT_ADVISORIES, _FALLBACK_ADVISORY
+from .localizer import compute_masked_gradcam
+from .calculator import calculate_metrics_and_spray
+
+
+class SprayBotPipeline:
+    """Orchestrates Stages 1 through 6 in strict sequence."""
+
+    def __init__(self, models_dir: Optional[Path] = None):
+        self.models_dir = models_dir or MODELS_DIR
+        self.model_mgr = ModelManager(self.models_dir)
+
+    def _encode_image_b64(self, img_bgr: np.ndarray) -> str:
+        """Converts OpenCV BGR image to base64 JPEG string."""
+        _, buf = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        return base64.b64encode(buf).decode("utf-8")
+
+    def analyze(self, image_bgr: np.ndarray) -> Dict[str, Any]:
+        """Runs the complete 6-stage precision decision pipeline."""
+        h, w = image_bgr.shape[:2]
+        total_pixels = h * w
+
+        # ==========================================
+        # STAGE 1: Plant vs. Background Segmentation (Fixes Bug A)
+        # ==========================================
+        plant_mask, plant_ratio, has_plant = segment_plant_exg(image_bgr)
+        plant_area_pct = round(plant_ratio * 100.0, 2)
+
+        if not has_plant:
+            return {
+                "status": "REJECTED_NO_PLANT",
+                "message": f"Plant coverage ({plant_area_pct}%) is below minimum required threshold ({MIN_PLANT_PIXEL_RATIO * 100}%).",
+                "stage": 1,
+                "plant_area_pct": plant_area_pct,
+                "crop": "None",
+                "disease": "None",
+                "confidence": 0.0,
+                "affected_area_pct": 0.0,
+                "severity": "N/A",
+                "spray_decision": "OFF",
+                "spray_duration_sec": 0.0,
+                "spray_volume_ml": 0.0,
+                "treatment": _FALLBACK_ADVISORY,
+                "overlay_b64": self._encode_image_b64(image_bgr),
+                "plant_mask_b64": self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
+            }
+
+        # ==========================================
+        # STAGE 2: Crop Classification
+        # ==========================================
+        crop_name, crop_conf = self.model_mgr.predict_crop(image_bgr)
+
+        # ==========================================
+        # STAGE 3: Disease Classification & Confidence Floor (Fixes Bug C)
+        # ==========================================
+        disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, crop_name)
+
+# Low confidence handling moved to later stage after metrics calculation.
+
+        is_diseased = "healthy" not in disease_name.lower()
+
+        # ==========================================
+        # STAGE 4: Masked Grad-CAM Localization (Fixes Bug D)
+        # ==========================================
+        heatmap_masked, lesion_mask, overlay_bgr = compute_masked_gradcam(
+            image_bgr, plant_mask, is_diseased=is_diseased
+        )
+
+        # ==========================================
+        # STAGES 5 & 6: Metrics, Severity & Spray Decision (Fixes Bug B)
+        # ==========================================
+        calc = calculate_metrics_and_spray(
+            plant_mask=plant_mask,
+            lesion_mask=lesion_mask,
+            disease_name=disease_name,
+            confidence=disease_conf
+        )
+
+        # Prepare display labels
+        crop_label = CLASS_MAPPINGS["display_names"].get(crop_name, crop_name)
+        # Determine disease label based on confidence floor and affected area
+        # Determine disease label and status based on confidence floor
+        if disease_conf < CONFIDENCE_FLOOR:
+            # Low confidence case – apply floor logic and set uncertain status
+            if calc["affected_area_pct"] >= 2.0:
+                disease_label = "Disease/Symptom Detected"
+            else:
+                disease_label = "Healthy"
+            status = "UNCERTAIN_LOW_CONFIDENCE"
+        else:
+            disease_label = disease_name
+            status = "SUCCESS"
+        disease_label_display = CLASS_MAPPINGS["display_names"].get(disease_label, disease_label)
+
+        # Adjust metrics for edge cases
+        # 1. Ensure non-zero affected area for diseased predictions (confidence may be low)
+        if disease_label.lower() != "healthy" and calc["affected_area_pct"] == 0:
+            # Assign a minimal non‑zero area to avoid zero‑area edge case
+            calc["affected_area_pct"] = 0.1
+            # Re‑evaluate severity and spray decision based on the minimal area
+            if calc["affected_area_pct"] < 2.0:
+                calc["severity"] = "HEALTHY"
+                calc["spray_decision"] = "OFF"
+            else:
+                calc["severity"] = "LOW"
+                calc["spray_decision"] = "ON"
+
+        # 2. Force spray OFF for low‑confidence predictions
+        if status == "UNCERTAIN_LOW_CONFIDENCE":
+            calc["spray_decision"] = "OFF"
+            calc["spray_volume_ml"] = 0.0
+            calc["spray_duration_sec"] = 0.0
+            calc["pump_flow_rate_ml_s"] = 0.0
+
+        # Resolve per-disease treatment advisory
+        if status == "UNCERTAIN_LOW_CONFIDENCE":
+            treatment = _FALLBACK_ADVISORY
+        else:
+            treatment = TREATMENT_ADVISORIES.get(disease_name, _FALLBACK_ADVISORY)
+
+        return {
+            "status": status,
+            "message": "Analysis completed successfully.",
+            "stage": 6,
+            "plant_area_pct": plant_area_pct,
+            "crop": crop_name,
+            "crop_label": crop_label,
+            "crop_confidence": round(crop_conf, 2),
+            "disease": disease_label_display,
+            "disease_label": disease_label_display,
+            "disease_confidence": round(disease_conf, 2),
+            "confidence": round(disease_conf, 2),  # backward compatibility
+            "affected_area_pct": calc["affected_area_pct"],
+            "severity": calc["severity"],
+            "spray_decision": calc["spray_decision"],
+            "spray_duration_sec": calc["spray_duration_sec"],
+            "spray_volume_ml": calc["spray_volume_ml"],
+            "pump_flow_rate_ml_s": calc["pump_flow_rate_ml_s"],
+            "treatment": treatment,
+            "overlay_b64": self._encode_image_b64(overlay_bgr),
+            "plant_mask_b64": self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
+        }
+
+    def analyze_dummy(self) -> Dict[str, Any]:
+        """Runs a synthetic leaf test image through the pipeline."""
+        img = np.zeros((300, 300, 3), dtype=np.uint8)
+        # Draw a synthetic green leaf ellipse in the center
+        cv2.ellipse(img, (150, 150), (90, 50), 30, 0, 360, (30, 180, 40), -1)
+        # Add a brownish disease spot
+        cv2.circle(img, (160, 140), 20, (20, 90, 180), -1)
+        return self.analyze(img)

@@ -1,0 +1,205 @@
+"""SprayBot Localhost API Server (Flask).
+
+Precision Agricultural Spraying Simulation - Phase 1 Auth Rebuild & Decision Pipeline.
+"""
+
+import os
+from functools import wraps
+from flask import Flask, request, jsonify, session
+from flask_cors import CORS
+import cv2
+import numpy as np
+
+from backend.config import SECRET_KEY
+from backend.auth.security import init_db
+from backend.auth.routes import auth_bp
+from backend.database.models import get_db_connection
+from backend.inference.pipeline import SprayBotPipeline
+from backend.hardware.pump_controller import PumpController
+
+# Initialize Flask Application
+app = Flask(__name__)
+app.secret_key = os.getenv("SECRET_KEY", SECRET_KEY)
+
+# Session cookie security configuration for simulation
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+# Enable CORS — configurable via env for cloud deployment
+_frontend_origin = os.getenv("FRONTEND_ORIGIN", "")
+if _frontend_origin and _frontend_origin != "*":
+    _cors_origins = [o.strip() for o in _frontend_origin.split(",")]
+else:
+    _cors_origins = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+    ]
+    if _frontend_origin == "*":
+        _cors_origins = "*"
+
+CORS(
+    app,
+    origins=_cors_origins,
+    supports_credentials=True,
+)
+
+# Initialize database tables on startup
+init_db()
+
+# Register Authentication Blueprint
+app.register_blueprint(auth_bp)
+
+# Initialize 6-Stage AI Decision Pipeline & Virtual Hardware Controller
+pipeline = SprayBotPipeline()
+pump = PumpController()
+
+
+def login_required(f):
+    """Reusable decorator protecting authenticated endpoints."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if "user_id" not in session:
+            return jsonify({"error": "Unauthorized: Authentication required"}), 401
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+@app.route("/", methods=["GET"])
+def index():
+    """Root route — redirects to healthcheck for quick server verification."""
+    return jsonify({
+        "service": "SprayBot Precision Agriculture API",
+        "version": "2.0",
+        "status": "online",
+        "docs": "/api/health"
+    }), 200
+
+
+@app.route("/api/health", methods=["GET"])
+def healthcheck():
+    """Public healthcheck endpoint confirming server & pipeline readiness."""
+    return jsonify({
+        "status": "healthy",
+        "service": "SprayBot API",
+        "framework": "Flask",
+        "pipeline_ready": True
+    }), 200
+
+
+@app.route("/api/protected/dashboard-data", methods=["GET"])
+@login_required
+def get_protected_dashboard_data():
+    """Protected endpoint returning user scan metrics and system parameters."""
+    user_id = session.get("user_id")
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    # Query total scans
+    cursor.execute("SELECT COUNT(*) as total FROM scan_history WHERE user_id = ?", (user_id,))
+    total_scans = cursor.fetchone()["total"]
+
+    # Query diseased sprays
+    cursor.execute(
+        "SELECT COUNT(*) as diseased FROM scan_history WHERE user_id = ? AND spray_decision = 'ON'",
+        (user_id,)
+    )
+    diseased_scans = cursor.fetchone()["diseased"]
+
+    # Query total chemical used
+    cursor.execute(
+        "SELECT SUM(spray_quantity_ml) as total_volume FROM scan_history WHERE user_id = ?",
+        (user_id,)
+    )
+    row_vol = cursor.fetchone()
+    total_volume_used = row_vol["total_volume"] or 0.0
+
+    conn.close()
+
+    # Savings relative to 20mL blanket spray
+    blanket_volume_baseline = total_scans * 20.0
+    chemical_saved_ml = max(0.0, blanket_volume_baseline - total_volume_used)
+    savings_pct = (
+        round((chemical_saved_ml / blanket_volume_baseline) * 100.0, 1)
+        if blanket_volume_baseline > 0
+        else 0.0
+    )
+
+    return jsonify({
+        "status": "success",
+        "user_id": user_id,
+        "username": session.get("username"),
+        "metrics": {
+            "total_scans": total_scans,
+            "diseased_scans": diseased_scans,
+            "healthy_scans": total_scans - diseased_scans,
+            "total_spray_volume_ml": round(total_volume_used, 1),
+            "blanket_spray_volume_ml": round(blanket_volume_baseline, 1),
+            "chemical_saved_ml": round(chemical_saved_ml, 1),
+            "chemical_savings_percentage": savings_pct,
+        }
+    }), 200
+
+
+@app.route("/api/analyze", methods=["POST"])
+def analyze_image():
+    """Processes leaf image through the 6-stage precision pipeline."""
+    if "file" not in request.files:
+        return jsonify({"error": "Missing image file in request"}), 400
+
+    file = request.files["file"]
+    if file.filename == "":
+        return jsonify({"error": "No selected file"}), 400
+
+    file_bytes = file.read()
+    np_arr = np.frombuffer(file_bytes, np.uint8)
+    image_bgr = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+
+    if image_bgr is None:
+        return jsonify({"error": "Invalid image file format"}), 400
+
+    # Run 6-stage decision pipeline
+    result = pipeline.analyze(image_bgr)
+
+    # Trigger virtual/physical pump and attach hardware telemetry
+    spray_decision = result.get("spray_decision", "OFF")
+    if spray_decision == "ON":
+        hw_telemetry = pump.spray(result.get("spray_duration_sec", 0.0))
+    else:
+        hw_telemetry = pump.off()
+    result["hardware"] = hw_telemetry
+
+    # Persist to scan_history if user session is active
+    user_id = session.get("user_id")
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO scan_history (
+                user_id, crop_label, disease_label, ai_confidence,
+                affected_area_pct, severity, spray_decision,
+                spray_quantity_ml
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            user_id,
+            result.get("crop", "None"),
+            result.get("disease", "None"),
+            result.get("confidence", 0.0),
+            result.get("affected_area_pct", 0.0),
+            result.get("severity", "N/A"),
+            result.get("spray_decision", "OFF"),
+            result.get("spray_volume_ml", 0.0),
+        ))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"Warning: Failed to log scan to SQLite scan_history: {e}")
+
+    return jsonify(result), 200
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=True)

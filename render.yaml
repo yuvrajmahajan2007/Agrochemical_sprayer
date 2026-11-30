@@ -1,0 +1,38 @@
+# render.yaml — Render Blueprint for SprayBot
+# Deploy with: "New Blueprint Instance" → connect repo → Render auto-detects this file.
+
+services:
+  # ── Backend API (Flask + Gunicorn) ──────────────────────────────────────
+  - type: web
+    name: spraybot-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --timeout 120 "backend.app:app"
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+      - key: FRONTEND_ORIGIN
+        value: https://spraybot-web.onrender.com
+      - key: SECRET_KEY
+        generateValue: true
+    healthCheckPath: /api/health
+
+  # ── Frontend (Vite Static Site) ─────────────────────────────────────────
+  - type: web
+    name: spraybot-web
+    runtime: static
+    plan: free
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: frontend/dist
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: public, max-age=3600
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        value: https://spraybot-api.onrender.com

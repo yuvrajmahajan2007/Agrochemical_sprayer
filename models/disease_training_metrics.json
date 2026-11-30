@@ -1,0 +1,150 @@
+{
+  "backbone": "resnet50",
+  "epochs": 12,
+  "batch_size": 16,
+  "lr": 0.0001,
+  "best_val_acc": 99.25,
+  "best_epoch": 11,
+  "classes": [
+    "cotton__bacterial_blight",
+    "cotton__curl_virus",
+    "cotton__healthy",
+    "cotton__herbicide_growth_damage",
+    "cotton__leaf_hopper_jassids",
+    "cotton__leaf_redding",
+    "cotton__leaf_variegation",
+    "sorghum__anthracnose_and_red_rot",
+    "sorghum__cereal_grain_molds",
+    "sorghum__covered_kernel_smut",
+    "sorghum__head_smut",
+    "sorghum__loose_smut",
+    "sorghum__rust"
+  ],
+  "class_to_idx": {
+    "cotton__bacterial_blight": 0,
+    "cotton__curl_virus": 1,
+    "cotton__healthy": 2,
+    "cotton__herbicide_growth_damage": 3,
+    "cotton__leaf_hopper_jassids": 4,
+    "cotton__leaf_redding": 5,
+    "cotton__leaf_variegation": 6,
+    "sorghum__anthracnose_and_red_rot": 7,
+    "sorghum__cereal_grain_molds": 8,
+    "sorghum__covered_kernel_smut": 9,
+    "sorghum__head_smut": 10,
+    "sorghum__loose_smut": 11,
+    "sorghum__rust": 12
+  },
+  "total_time_sec": 4548.08,
+  "device": "cuda:0",
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.8993,
+      "train_acc": 72.22,
+      "val_loss": 0.2477,
+      "val_acc": 91.45,
+      "lr": "1.00e-04",
+      "epoch_sec": 367.09
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.2698,
+      "train_acc": 91.39,
+      "val_loss": 0.1882,
+      "val_acc": 96.51,
+      "lr": "9.83e-05",
+      "epoch_sec": 254.15
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.1629,
+      "train_acc": 94.83,
+      "val_loss": 0.1074,
+      "val_acc": 97.26,
+      "lr": "9.34e-05",
+      "epoch_sec": 252.55
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.107,
+      "train_acc": 96.84,
+      "val_loss": 0.1119,
+      "val_acc": 97.47,
+      "lr": "8.55e-05",
+      "epoch_sec": 338.2
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.0855,
+      "train_acc": 97.37,
+      "val_loss": 0.062,
+      "val_acc": 99.19,
+      "lr": "7.52e-05",
+      "epoch_sec": 350.52
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.0519,
+      "train_acc": 98.47,
+      "val_loss": 0.074,
+      "val_acc": 98.82,
+      "lr": "6.33e-05",
+      "epoch_sec": 347.29
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.0375,
+      "train_acc": 98.79,
+      "val_loss": 0.0711,
+      "val_acc": 98.28,
+      "lr": "5.05e-05",
+      "epoch_sec": 487.01
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.0351,
+      "train_acc": 98.95,
+      "val_loss": 0.0457,
+      "val_acc": 99.03,
+      "lr": "3.77e-05",
+      "epoch_sec": 458.48
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.0243,
+      "train_acc": 99.21,
+      "val_loss": 0.0453,
+      "val_acc": 99.03,
+      "lr": "2.58e-05",
+      "epoch_sec": 510.21
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.0194,
+      "train_acc": 99.31,
+      "val_loss": 0.0454,
+      "val_acc": 99.14,
+      "lr": "1.55e-05",
+      "epoch_sec": 358.55
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.0154,
+      "train_acc": 99.49,
+      "val_loss": 0.0401,
+      "val_acc": 99.25,
+      "lr": "7.63e-06",
+      "epoch_sec": 403.73
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.0122,
+      "train_acc": 99.66,
+      "val_loss": 0.0408,
+      "val_acc": 99.25,
+      "lr": "2.69e-06",
+      "epoch_sec": 418.98
+    }
+  ]
+}

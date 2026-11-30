@@ -1,0 +1,62 @@
+{
+  "class_to_idx": {
+    "cotton__bacterial_blight": 0,
+    "cotton__curl_virus": 1,
+    "cotton__healthy": 2,
+    "cotton__herbicide_growth_damage": 3,
+    "cotton__leaf_hopper_jassids": 4,
+    "cotton__leaf_redding": 5,
+    "cotton__leaf_variegation": 6,
+    "sorghum__anthracnose_and_red_rot": 7,
+    "sorghum__cereal_grain_molds": 8,
+    "sorghum__covered_kernel_smut": 9,
+    "sorghum__head_smut": 10,
+    "sorghum__loose_smut": 11,
+    "sorghum__rust": 12
+  },
+  "idx_to_class": {
+    "0": "cotton__bacterial_blight",
+    "1": "cotton__curl_virus",
+    "10": "sorghum__head_smut",
+    "11": "sorghum__loose_smut",
+    "12": "sorghum__rust",
+    "2": "cotton__healthy",
+    "3": "cotton__herbicide_growth_damage",
+    "4": "cotton__leaf_hopper_jassids",
+    "5": "cotton__leaf_redding",
+    "6": "cotton__leaf_variegation",
+    "7": "sorghum__anthracnose_and_red_rot",
+    "8": "sorghum__cereal_grain_molds",
+    "9": "sorghum__covered_kernel_smut"
+  },
+  "loss_weights": {
+    "cotton__bacterial_blight": 2.862769,
+    "cotton__curl_virus": 1.660539,
+    "cotton__healthy": 2.784795,
+    "cotton__herbicide_growth_damage": 2.556044,
+    "cotton__leaf_hopper_jassids": 3.180855,
+    "cotton__leaf_redding": 1.238222,
+    "cotton__leaf_variegation": 6.169761,
+    "sorghum__anthracnose_and_red_rot": 0.706508,
+    "sorghum__cereal_grain_molds": 0.586633,
+    "sorghum__covered_kernel_smut": 2.565205,
+    "sorghum__head_smut": 1.434253,
+    "sorghum__loose_smut": 0.402753,
+    "sorghum__rust": 0.300837
+  },
+  "sample_counts": {
+    "cotton__bacterial_blight": 250,
+    "cotton__curl_virus": 431,
+    "cotton__healthy": 257,
+    "cotton__herbicide_growth_damage": 280,
+    "cotton__leaf_hopper_jassids": 225,
+    "cotton__leaf_redding": 578,
+    "cotton__leaf_variegation": 116,
+    "sorghum__anthracnose_and_red_rot": 1013,
+    "sorghum__cereal_grain_molds": 1220,
+    "sorghum__covered_kernel_smut": 279,
+    "sorghum__head_smut": 499,
+    "sorghum__loose_smut": 1777,
+    "sorghum__rust": 2379
+  }
+}
