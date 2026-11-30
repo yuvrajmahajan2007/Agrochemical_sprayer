@@ -56,14 +56,20 @@ class SprayBotPipeline:
             }
 
         # ==========================================
-        # STAGE 2: Crop Classification
+        # STAGE 2 & 3: Crop + Disease Classification & Confidence Floor (Fixes Bug C)
         # ==========================================
-        crop_name, crop_conf = self.model_mgr.predict_crop(image_bgr)
-
-        # ==========================================
-        # STAGE 3: Disease Classification & Confidence Floor (Fixes Bug C)
-        # ==========================================
-        disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, crop_name)
+        if (
+            getattr(self.model_mgr, "crop_model", None) is None
+            and getattr(self.model_mgr, "disease_model", None) is not None
+        ):
+            disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, "")
+            crop_name = getattr(self.model_mgr, "last_inferred_crop", None) or "cotton"
+            crop_conf = getattr(self.model_mgr, "last_inferred_crop_conf", None)
+            if crop_conf is None:
+                crop_conf = disease_conf
+        else:
+            crop_name, crop_conf = self.model_mgr.predict_crop(image_bgr)
+            disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, crop_name)
 
 # Low confidence handling moved to later stage after metrics calculation.
 

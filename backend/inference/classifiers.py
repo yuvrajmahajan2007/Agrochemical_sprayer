@@ -4,8 +4,10 @@ Implements PyTorch CNN evaluation with confidence floor checking (Bug C fix)
 and graceful mock inference fallback if weights are not yet trained.
 """
 
+import gc
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -231,8 +233,15 @@ class ModelManager:
         self.crop_model = None
         self.disease_model = None
         self.has_real_weights = False
+        self.last_inferred_crop = None
+        self.last_inferred_crop_conf = None
         self.class_to_idx = dict(_CLASS_TO_IDX)
         self.idx_to_class = dict(_IDX_TO_CLASS)
+
+        try:
+            torch.set_num_threads(1)
+        except Exception:
+            pass
 
         self.transform = transforms.Compose([
             transforms.ToPILImage(),
@@ -243,26 +252,33 @@ class ModelManager:
         self._load_models_if_present()
 
     def _load_models_if_present(self):
-        """Load 2-class crop and 13-class disease checkpoints if they exist."""
-        # 1. Load 2-class Crop Classifier
-        crop_candidates = [
-            self.models_dir / "best_crop_model.pth",
-            self.models_dir / "crop_classifier_best.pth",
-        ]
-        for crop_path in crop_candidates:
-            if crop_path.exists():
-                try:
-                    ckpt = torch.load(crop_path, map_location=self.device, weights_only=False)
-                    state_dict = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
-                    model = build_crop_classifier(num_classes=len(CLASS_MAPPINGS["crops"]), pretrained=False)
-                    model.load_state_dict(state_dict)
-                    model.to(self.device)
-                    model.eval()
-                    self.crop_model = model
-                    logging.info(f"Loaded crop classifier from {crop_path}")
-                    break
-                except Exception as exc:
-                    logging.warning(f"Failed to load crop checkpoint {crop_path}: {exc}")
+        """Load 13-class disease checkpoint and (optionally) 2-class crop checkpoint."""
+        load_crop = os.getenv("LOAD_CROP_CLASSIFIER", "false").lower() == "true"
+
+        # 1. Optionally load 2-class Crop Classifier (disabled by default to save ~94 MB RAM)
+        if load_crop:
+            crop_candidates = [
+                self.models_dir / "best_crop_model.pth",
+                self.models_dir / "crop_classifier_best.pth",
+            ]
+            for crop_path in crop_candidates:
+                if crop_path.exists():
+                    try:
+                        ckpt = torch.load(crop_path, map_location="cpu", weights_only=False)
+                        state_dict = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
+                        model = build_crop_classifier(num_classes=len(CLASS_MAPPINGS["crops"]), pretrained=False)
+                        model.load_state_dict(state_dict)
+                        del ckpt, state_dict
+                        gc.collect()
+                        model.to(self.device)
+                        model.eval()
+                        self.crop_model = model
+                        logging.info(f"Loaded crop classifier from {crop_path}")
+                        break
+                    except Exception as exc:
+                        logging.warning(f"Failed to load crop checkpoint {crop_path}: {exc}")
+        else:
+            logging.info("LOAD_CROP_CLASSIFIER is false; deriving crop from 13-class disease model.")
 
         # 2. Load 13-class Disease Classifier
         disease_candidates = [
@@ -272,7 +288,7 @@ class ModelManager:
         for disease_ckpt in disease_candidates:
             if disease_ckpt.exists():
                 try:
-                    ckpt = torch.load(disease_ckpt, map_location=self.device, weights_only=False)
+                    ckpt = torch.load(disease_ckpt, map_location="cpu", weights_only=False)
                     if isinstance(ckpt, dict) and "model_state_dict" in ckpt:
                         state_dict = ckpt["model_state_dict"]
                         backbone = ckpt.get("backbone", "resnet50")
@@ -292,6 +308,8 @@ class ModelManager:
                         backbone=backbone,
                     )
                     model.load_state_dict(state_dict)
+                    del ckpt, state_dict
+                    gc.collect()
                     model.to(self.device)
                     model.eval()
                     self.disease_model = model
@@ -350,8 +368,18 @@ class ModelManager:
 
             idx = int(np.argmax(probs))
             confidence = float(probs[idx])
-            full_label = self.idx_to_class.get(idx, f"{crop_name}__healthy")
-            disease_name = full_label.split("__", 1)[1] if "__" in full_label else full_label
+            full_label = self.idx_to_class.get(idx, f"{crop_name or 'cotton'}__healthy")
+            if "__" in full_label:
+                inferred_crop, disease_name = full_label.split("__", 1)
+                self.last_inferred_crop = inferred_crop
+                crop_prefix = f"{inferred_crop}__"
+                self.last_inferred_crop_conf = float(
+                    sum(probs[i] for i, lbl in self.idx_to_class.items() if lbl.startswith(crop_prefix))
+                )
+            else:
+                disease_name = full_label
+                self.last_inferred_crop = crop_name or "cotton"
+                self.last_inferred_crop_conf = confidence
         else:
             img_float = image_bgr.astype(np.float32)
             b, g, r = img_float[:, :, 0], img_float[:, :, 1], img_float[:, :, 2]
