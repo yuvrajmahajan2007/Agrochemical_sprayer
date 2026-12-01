@@ -12,7 +12,15 @@ export default function ScanPage() {
   const [imagePreview, setImagePreview] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
+
+  const API_BASE = import.meta.env.VITE_API_URL || '';
+
+  // Wake Render backend early on page mount
+  useEffect(() => {
+    fetch(`${API_BASE}/api/health`).catch(() => {});
+  }, [API_BASE]);
 
   const fileInputRef = useRef(null);
   const nativeCameraInputRef = useRef(null);
@@ -113,23 +121,74 @@ export default function ScanPage() {
     e.target.value = '';
   };
 
+  const compressImageFile = (file, maxDim = 800, quality = 0.85) =>
+    new Promise((resolve) => {
+      const img = new Image();
+      const objectUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        let { width, height } = img;
+        if (Math.max(width, height) > maxDim) {
+          const scale = maxDim / Math.max(width, height);
+          width = Math.max(1, Math.round(width * scale));
+          height = Math.max(1, Math.round(height * scale));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              resolve(file);
+              return;
+            }
+            const name = file.name ? file.name.replace(/\.[^.]+$/, '.jpg') : 'upload.jpg';
+            resolve(new File([blob], name, { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          quality
+        );
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      };
+      img.src = objectUrl;
+    });
+
   const analyzeFile = async (fileToAnalyze) => {
     if (!fileToAnalyze) return;
 
     setLoading(true);
-    const formData = new FormData();
-    formData.append('file', fileToAnalyze);
+    setLoadingText(null);
 
     try {
+      const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
+      const formData = new FormData();
+      formData.append('file', compressedFile);
+
       const token = localStorage.getItem('spraybot_token');
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(`${import.meta.env.VITE_API_URL || ''}/api/analyze`, {
-        method: 'POST',
-        headers,
-        body: formData
-      });
+      const postAnalyze = () =>
+        fetch(`${API_BASE}/api/analyze`, {
+          method: 'POST',
+          headers,
+          body: formData,
+        });
+
+      let res;
+      try {
+        res = await postAnalyze();
+      } catch (networkErr) {
+        // Cold-start / transient network failure: wake up and retry once after 3s
+        setLoadingText('Waking up cloud AI server...');
+        await new Promise((r) => setTimeout(r, 3000));
+        res = await postAnalyze();
+      }
 
       const data = await res.json();
       setResult(data);
@@ -137,6 +196,7 @@ export default function ScanPage() {
       alert('Error analyzing image: ' + err.message);
     } finally {
       setLoading(false);
+      setLoadingText(null);
     }
   };
 
@@ -315,7 +375,7 @@ export default function ScanPage() {
                   className="w-full mt-4 bg-green-600 hover:bg-green-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2"
                 >
                   {loading ? (
-                    <span>⏳ {t('scan.analyzing')}</span>
+                    <span>⏳ {loadingText || t('scan.analyzing')}</span>
                   ) : (
                     <span>⚡ Run Precision 6-Stage Scan</span>
                   )}
@@ -373,7 +433,7 @@ export default function ScanPage() {
                     className="flex-1 bg-green-600 hover:bg-green-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2 text-sm"
                   >
                     {loading ? (
-                      <span>⏳ {t('scan.analyzing')}</span>
+                      <span>⏳ {loadingText || t('scan.analyzing')}</span>
                     ) : (
                       <span>📸 Capture &amp; Analyze</span>
                     )}

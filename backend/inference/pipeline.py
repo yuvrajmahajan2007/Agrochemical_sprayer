@@ -1,6 +1,7 @@
 """Main 6-Stage Pipeline Orchestrator for SprayBot."""
 
 import base64
+import gc
 from pathlib import Path
 from typing import Dict, Any, Optional
 import cv2
@@ -27,7 +28,15 @@ class SprayBotPipeline:
 
     def analyze(self, image_bgr: np.ndarray) -> Dict[str, Any]:
         """Runs the complete 6-stage precision decision pipeline."""
+        # Cap input resolution to 512px max dimension to prevent multi-megapixel OOM on Render 512 MB tier
+        max_dim = 512
         h, w = image_bgr.shape[:2]
+        if max(h, w) > max_dim:
+            scale = max_dim / float(max(h, w))
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            image_bgr = cv2.resize(image_bgr, (new_w, new_h), interpolation=cv2.INTER_AREA)
+            h, w = image_bgr.shape[:2]
         total_pixels = h * w
 
         # ==========================================
@@ -134,6 +143,11 @@ class SprayBotPipeline:
         else:
             treatment = TREATMENT_ADVISORIES.get(disease_name, _FALLBACK_ADVISORY)
 
+        overlay_b64 = self._encode_image_b64(overlay_bgr)
+        plant_mask_b64 = self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
+        del heatmap_masked, lesion_mask, overlay_bgr, plant_mask
+        gc.collect()
+
         return {
             "status": status,
             "message": "Analysis completed successfully.",
@@ -153,8 +167,8 @@ class SprayBotPipeline:
             "spray_volume_ml": calc["spray_volume_ml"],
             "pump_flow_rate_ml_s": calc["pump_flow_rate_ml_s"],
             "treatment": treatment,
-            "overlay_b64": self._encode_image_b64(overlay_bgr),
-            "plant_mask_b64": self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
+            "overlay_b64": overlay_b64,
+            "plant_mask_b64": plant_mask_b64
         }
 
     def analyze_dummy(self) -> Dict[str, Any]:

@@ -3,6 +3,7 @@
 Precision Agricultural Spraying Simulation - Phase 1 Auth Rebuild & Decision Pipeline.
 """
 
+import gc
 import os
 from functools import wraps
 from flask import Flask, request, jsonify, session
@@ -162,6 +163,10 @@ def analyze_image():
 
     # Run 6-stage decision pipeline
     result = pipeline.analyze(image_bgr)
+
+    # Free raw upload buffers promptly to keep RSS well under 512 MB
+    del file_bytes, np_arr, image_bgr
+    gc.collect()
 
     # Trigger virtual/physical pump and attach hardware telemetry
     spray_decision = result.get("spray_decision", "OFF")
