@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
+import { API_BASE, apiFetch } from '../api.js';
 import { runOfflineEdgePipeline } from '../offline/edgePipeline.js';
 import { recordScanLocal } from '../offline/localStore.js';
 
@@ -18,6 +19,9 @@ export default function ScanPage() {
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
   const [weatherMode, setWeatherMode] = useState('auto'); // 'auto' | 'safe' | 'high_wind' | 'rain'
+  const [aiMode, setAiMode] = useState(
+    typeof navigator !== 'undefined' && navigator.onLine ? 'online' : 'offline'
+  );
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
 
@@ -45,8 +49,16 @@ export default function ScanPage() {
   const isMobileDevice =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  // Capture optional GPS coordinates silently (zero cloud wake-up calls needed)
+  // Wake Render backend early and capture optional GPS coordinates silently
   useEffect(() => {
+    if (navigator.onLine) {
+      fetch(`${API_BASE}/api/health`).catch(() => {});
+    }
+    const onUp = () => setAiMode('online');
+    const onDown = () => setAiMode('offline');
+    window.addEventListener('online', onUp);
+    window.addEventListener('offline', onDown);
+
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -59,6 +71,10 @@ export default function ScanPage() {
         { timeout: 4000, maximumAge: 300000 }
       );
     }
+    return () => {
+      window.removeEventListener('online', onUp);
+      window.removeEventListener('offline', onDown);
+    };
   }, []);
 
   const fileInputRef = useRef(null);
@@ -201,14 +217,47 @@ export default function ScanPage() {
     if (!fileToAnalyze) return;
 
     setLoading(true);
-    setLoadingText('Running On-Device Edge AI...');
+    setLoadingText(
+      navigator.onLine ? 'Connecting to ResNet-50 Cloud AI...' : 'Running Offline Edge AI...'
+    );
 
     try {
-      const data = await runOfflineEdgePipeline(fileToAnalyze, {
-        weatherMode,
-        lat: coords?.lat ?? 18.677,
-        lon: coords?.lon ?? 73.893,
-      });
+      let data = null;
+
+      if (navigator.onLine) {
+        try {
+          const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
+          const formData = new FormData();
+          formData.append('file', compressedFile);
+          if (coords) {
+            formData.append('lat', coords.lat);
+            formData.append('lon', coords.lon);
+          }
+          const token = localStorage.getItem('spraybot_token');
+          const headers = {};
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+
+          data = await apiFetch(
+            '/api/analyze',
+            { method: 'POST', headers, body: formData },
+            { onWakeup: () => setLoadingText('Connecting to ResNet-50 Cloud AI...') }
+          );
+          setAiMode('online');
+        } catch (cloudErr) {
+          console.warn('Cloud ResNet-50 unavailable, switching to Offline Edge fallback:', cloudErr);
+          setLoadingText('Cloud unreachable — switching to Offline Edge AI...');
+        }
+      }
+
+      if (!data) {
+        data = await runOfflineEdgePipeline(fileToAnalyze, {
+          weatherMode,
+          lat: coords?.lat ?? 18.677,
+          lon: coords?.lon ?? 73.893,
+        });
+        setAiMode('offline');
+      }
+
       setResult(data);
       recordScanLocal(data);
 
@@ -349,14 +398,23 @@ export default function ScanPage() {
           <h2 className="text-2xl font-bold text-white">{t('scan.title')}</h2>
           <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setLang(lang === 'mr' ? 'en' : 'mr')}
-          className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition flex items-center gap-2"
-        >
-          <span>🌐</span>
-          <span>{lang === 'mr' ? 'Switch to English' : 'मराठी भाषा (Marathi)'}</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <span className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
+            aiMode === 'online'
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+              : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+          }`}>
+            {aiMode === 'online' ? '🟢 Cloud ResNet-50 AI Online' : '🟠 Offline Edge Fallback Mode'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setLang(lang === 'mr' ? 'en' : 'mr')}
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition flex items-center gap-2"
+          >
+            <span>🌐</span>
+            <span>{lang === 'mr' ? 'Switch to English' : 'मराठी भाषा (Marathi)'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">

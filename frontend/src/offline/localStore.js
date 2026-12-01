@@ -117,26 +117,17 @@ async function fetchWithTimeout(url, options, timeoutMs = 4000) {
   }
 }
 
-export async function registerHybrid({ username, email, full_name, password }) {
+export async function registerHybrid(arg1, arg2, arg3) {
+  const { username, email, full_name, password } =
+    arg1 && typeof arg1 === 'object'
+      ? arg1
+      : { username: arg1, email: arg2, password: arg3 };
+
   const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser || !password) throw new Error('Username and password are required.');
   if (password.length < 6) throw new Error('Password must be at least 6 characters long.');
 
-  // Always persist normalized user locally immediately so offline login never fails
-  const localUser = upsertLocalUser({
-    id: Date.now(),
-    username: cleanUser,
-    email: (email || '').trim(),
-    full_name: (full_name || '').trim() || cleanUser,
-    password,
-  });
-  const localPublic = {
-    id: localUser.id,
-    username: localUser.username,
-    email: localUser.email,
-    full_name: localUser.full_name,
-  };
-
+  // Online-first: persist to Neon PostgreSQL via Render API (60s timeout + 1 retry)
   if (typeof navigator !== 'undefined' && navigator.onLine) {
     const attemptRegister = () =>
       fetchWithTimeout(
@@ -151,13 +142,13 @@ export async function registerHybrid({ username, email, full_name, password }) {
             password,
           }),
         },
-        15000
+        60000
       );
 
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const res = await attemptRegister();
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
           await new Promise((r) => setTimeout(r, 4000));
           continue;
         }
@@ -174,42 +165,45 @@ export async function registerHybrid({ username, email, full_name, password }) {
           return {
             user: data.user,
             token: data.token || data.access_token || `cloud-${data.user.id}`,
+            cloudSynced: true,
           };
         }
+        if (res.status === 400 || res.status === 409) {
+          throw new Error(data.error || 'Registration failed.');
+        }
         break;
-      } catch {
-        if (attempt < 2) {
+      } catch (err) {
+        if (
+          err.message &&
+          (err.message.includes('already exists') || err.message.includes('at least 6'))
+        ) {
+          throw err;
+        }
+        if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 4000));
         }
       }
     }
   }
 
-  return { user: localPublic, token: `offline-${localUser.id}` };
+  // Offline fallback: save locally
+  const localUser = registerLocal({
+    username: cleanUser,
+    email: (email || '').trim(),
+    full_name: (full_name || '').trim() || cleanUser,
+    password,
+  });
+  return { ...localUser, cloudSynced: false };
 }
 
-export async function loginHybrid({ username, password }) {
+export async function loginHybrid(arg1, arg2) {
+  const { username, password } =
+    arg1 && typeof arg1 === 'object' ? arg1 : { username: arg1, password: arg2 };
+
   const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser || !password) throw new Error('Username and password are required.');
 
-  // 1. Check localStorage first (including seeded accounts) for instant zero-latency login
-  const users = ensureSeededUsers();
-  const localMatch = users.find(
-    (u) => u.username.toLowerCase() === cleanUser && u.password === password
-  );
-  if (localMatch) {
-    return {
-      user: {
-        id: localMatch.id,
-        username: localMatch.username,
-        email: localMatch.email,
-        full_name: localMatch.full_name,
-      },
-      token: `offline-${localMatch.id}`,
-    };
-  }
-
-  // 2. If not found locally and online, query backend with 15s timeout + 1 retry for Render cold start
+  // Online-first: authenticate directly against Neon PostgreSQL via Render API (60s timeout + 1 retry)
   if (typeof navigator !== 'undefined' && navigator.onLine) {
     const attemptLogin = () =>
       fetchWithTimeout(
@@ -219,7 +213,7 @@ export async function loginHybrid({ username, password }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password }),
         },
-        15000
+        60000
       );
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -242,6 +236,7 @@ export async function loginHybrid({ username, password }) {
           return {
             user: data.user,
             token: data.token || data.access_token || `cloud-${data.user.id}`,
+            cloudSynced: true,
           };
         }
         if (res.status === 401) {
@@ -259,7 +254,8 @@ export async function loginHybrid({ username, password }) {
     }
   }
 
-  throw new Error('Invalid username or password.');
+  // Offline / unreachable fallback: verify against cached localStorage accounts
+  return { ...loginLocal({ username: cleanUser, password }), cloudSynced: false };
 }
 
 export function recordScanLocal(result) {

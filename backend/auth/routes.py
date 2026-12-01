@@ -70,6 +70,17 @@ def register():
 
     user = register_user(username=username, full_name=full_name, password=password, email=email)
     if not user:
+        existing = authenticate_user(username=username, password=password)
+        if existing:
+            session["user_id"] = existing["id"]
+            session["username"] = existing["username"]
+            token = create_auth_token(existing["id"], existing["username"])
+            return jsonify({
+                "message": "User already registered",
+                "user": existing,
+                "token": token,
+                "access_token": token,
+            }), 200
         return jsonify({"error": f"Username '{username}' already exists"}), 409
 
     session["user_id"] = user["id"]

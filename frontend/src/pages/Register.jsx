@@ -9,18 +9,25 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [syncStatus, setSyncStatus] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setSyncStatus('');
     setLoading(true);
 
     try {
       const data = await registerHybrid({ username, email, full_name: fullName, password });
       localStorage.setItem('spraybot_token', data.token);
       localStorage.setItem('spraybot_user', JSON.stringify(data.user));
-      onRegisterSuccess(data.user);
+      setSyncStatus(
+        data.cloudSynced
+          ? 'Account registered & synced across all browsers!'
+          : 'Saved locally (offline mode)'
+      );
+      setTimeout(() => onRegisterSuccess(data.user), 800);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -38,6 +45,12 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
       {error && (
         <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs p-3 rounded-lg mb-4">
           {error}
+        </div>
+      )}
+
+      {syncStatus && (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs p-3 rounded-lg mb-4">
+          {syncStatus}
         </div>
       )}
 

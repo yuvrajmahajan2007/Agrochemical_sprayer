@@ -1,5 +1,5 @@
-/* SprayBot Edge AI Service Worker v4 — Bulletproof Offline-First PWA Cache */
-const CACHE_NAME = 'spraybot-edge-v4';
+/* SprayBot Online-First PWA Service Worker v6 */
+const CACHE_NAME = 'spraybot-online-first-v6';
 
 const PRECACHE_URLS = [
   '/',
@@ -49,6 +49,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   const isNavigation =
     request.mode === 'navigate' ||
