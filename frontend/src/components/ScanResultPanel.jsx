@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 
-export default function ScanResultPanel({ result }) {
+export default function ScanResultPanel({
+  result,
+  tankLevels = { TANK_A: 1000, TANK_B: 1000 },
+  totalSavedMl = 0,
+  onResetTanks,
+}) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState('overlay'); // 'overlay' | 'mask'
 
@@ -403,6 +408,78 @@ export default function ScanResultPanel({ result }) {
           </div>
         </div>
       )}
+
+      {/* Dual-Tank Manifold Status Card */}
+      <div className="bg-slate-900/60 border border-slate-700 rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-lg">🧪</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-white">
+              Dual-Tank Closed-Loop Manifold
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-semibold text-emerald-400">
+              Saved vs Blanket (75 mL/scan): {totalSavedMl.toFixed(1)} mL
+            </span>
+            {onResetTanks && (
+              <button
+                type="button"
+                onClick={onResetTanks}
+                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-300 transition"
+              >
+                Refill Tanks
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {[
+            {
+              id: 'TANK_A',
+              title: 'Tank A: Fungicide / Bactericide',
+              vol: tankLevels.TANK_A ?? 1000,
+              activeColor: 'border-cyan-500/70 bg-cyan-950/30 text-cyan-200',
+              barColor: 'bg-cyan-500',
+            },
+            {
+              id: 'TANK_B',
+              title: 'Tank B: Insecticide / Vector Control',
+              vol: tankLevels.TANK_B ?? 1000,
+              activeColor: 'border-amber-500/70 bg-amber-950/30 text-amber-200',
+              barColor: 'bg-amber-500',
+            },
+          ].map((tank) => {
+            const isActive = result.tank_id === tank.id && isSpraying;
+            const pct = Math.max(0, Math.min(100, (tank.vol / 1000) * 100));
+            return (
+              <div
+                key={tank.id}
+                className={`rounded-lg p-3 border transition ${
+                  isActive ? tank.activeColor : 'bg-slate-800/60 border-slate-700/50 text-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span>{tank.title}</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    isActive ? 'bg-white/15 text-white' : 'bg-slate-700 text-slate-400'
+                  }`}>
+                    {isActive ? 'ACTIVE' : 'STANDBY'}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>Remaining: {tank.vol.toFixed(1)} / 1000 mL</span>
+                  <span>{pct.toFixed(0)}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-1">
+                  <div className={`h-full ${tank.barColor}`} style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Visual Diagnostic Viewers */}
       <div className="space-y-3">

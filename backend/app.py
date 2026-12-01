@@ -23,6 +23,7 @@ from backend.database.models import get_db_connection
 from backend.inference.pipeline import SprayBotPipeline
 from backend.hardware.pump_controller import PumpController
 from backend.advisory.weather_guard import check_weather_safety
+from backend.advisory.treatment_kb import get_tank_assignment
 
 # Initialize Flask Application
 app = Flask(__name__)
@@ -210,11 +211,24 @@ def analyze_image():
             ),
         }
 
+    # Dual-tank closed-loop routing
+    tank_info = get_tank_assignment(
+        result.get("disease", ""),
+        spray_decision=result.get("spray_decision", "OFF"),
+    )
+    result["tank_id"] = tank_info["tank_id"]
+    result["tank_label"] = tank_info["tank_label"]
+    result["chemical_type"] = tank_info["chemical_type"]
+
     # Trigger virtual/physical 3-nozzle pump and attach hardware telemetry
     spray_decision = result.get("spray_decision", "OFF")
     nozzle_mask = result.get("nozzle_grid", {}).get("mask", "111")
     if spray_decision == "ON":
-        hw_telemetry = pump.spray(result.get("spray_duration_sec", 0.0), nozzle_mask=nozzle_mask)
+        hw_telemetry = pump.spray(
+            result.get("spray_duration_sec", 0.0),
+            nozzle_mask=nozzle_mask,
+            tank_id=tank_info["tank_id"],
+        )
     else:
         hw_telemetry = pump.off()
     result["hardware"] = hw_telemetry

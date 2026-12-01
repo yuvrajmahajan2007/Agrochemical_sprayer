@@ -16,6 +16,32 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
+  const [desktopCamNotice, setDesktopCamNotice] = useState(false);
+  const [selectedPinId, setSelectedPinId] = useState(null);
+
+  const [tankLevels, setTankLevels] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('spraybot_tank_levels')) || { TANK_A: 1000, TANK_B: 1000 };
+    } catch {
+      return { TANK_A: 1000, TANK_B: 1000 };
+    }
+  });
+
+  const [totalSavedMl, setTotalSavedMl] = useState(() => {
+    const val = parseFloat(localStorage.getItem('spraybot_chem_saved') || '0');
+    return Number.isFinite(val) ? val : 0;
+  });
+
+  const [fieldScans, setFieldScans] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('spraybot_field_scans')) || [];
+    } catch {
+      return [];
+    }
+  });
+
+  const isMobileDevice =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   // Wake Render backend early and capture optional GPS coordinates silently
   useEffect(() => {
@@ -208,6 +234,48 @@ export default function ScanPage() {
 
       const data = await res.json();
       setResult(data);
+
+      // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger
+      if (data && data.status !== 'REJECTED_NO_PLANT') {
+        const usedMl = Number(data.spray_volume_ml || 0);
+        const activeTank = data.tank_id;
+        if (data.spray_decision === 'ON' && (activeTank === 'TANK_A' || activeTank === 'TANK_B')) {
+          setTankLevels((prev) => {
+            const next = {
+              ...prev,
+              [activeTank]: Math.max(0, Number(((prev[activeTank] ?? 1000) - usedMl).toFixed(1))),
+            };
+            localStorage.setItem('spraybot_tank_levels', JSON.stringify(next));
+            return next;
+          });
+        }
+
+        const savedThisScan = Math.max(0, 75.0 - usedMl);
+        setTotalSavedMl((prev) => {
+          const next = Number((prev + savedThisScan).toFixed(1));
+          localStorage.setItem('spraybot_chem_saved', String(next));
+          return next;
+        });
+
+        const entry = {
+          id: Date.now(),
+          crop: data.crop_label || data.crop || 'Unknown',
+          disease: data.disease_label || data.disease || 'Unknown',
+          affected_area_pct: Number(data.affected_area_pct || 0),
+          severity: data.severity || 'N/A',
+          tank_id: data.tank_id || 'NONE',
+          spray_volume_ml: usedMl,
+          lat: Number(data.weather?.latitude ?? coords?.lat ?? 18.677),
+          lon: Number(data.weather?.longitude ?? coords?.lon ?? 73.893),
+          timestamp: new Date().toLocaleTimeString(),
+        };
+        setFieldScans((prev) => {
+          const next = [entry, ...prev].slice(0, 30);
+          localStorage.setItem('spraybot_field_scans', JSON.stringify(next));
+          return next;
+        });
+        setSelectedPinId(entry.id);
+      }
     } catch (err) {
       alert('Error analyzing image: ' + err.message);
     } finally {
@@ -280,6 +348,23 @@ export default function ScanPage() {
     }, 'image/jpeg');
   };
 
+  const handleResetTanks = () => {
+    const fresh = { TANK_A: 1000, TANK_B: 1000 };
+    setTankLevels(fresh);
+    setTotalSavedMl(0);
+    localStorage.setItem('spraybot_tank_levels', JSON.stringify(fresh));
+    localStorage.setItem('spraybot_chem_saved', '0');
+  };
+
+  const handleOpenCameraApp = () => {
+    if (isMobileDevice) {
+      nativeCameraInputRef.current?.click();
+    } else {
+      setDesktopCamNotice(true);
+      setInputMode('camera');
+    }
+  };
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -315,7 +400,10 @@ export default function ScanPage() {
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1 border border-slate-700 mb-4 text-xs font-semibold">
               <button
                 type="button"
-                onClick={() => setInputMode('upload')}
+                onClick={() => {
+                  setDesktopCamNotice(false);
+                  setInputMode('upload');
+                }}
                 className={`py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 ${
                   inputMode === 'upload'
                     ? 'bg-green-600 text-white shadow'
@@ -327,7 +415,7 @@ export default function ScanPage() {
               </button>
               <button
                 type="button"
-                onClick={() => nativeCameraInputRef.current?.click()}
+                onClick={handleOpenCameraApp}
                 className="py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 text-slate-300 hover:bg-slate-800 hover:text-white"
               >
                 <span>📲</span>
@@ -335,7 +423,10 @@ export default function ScanPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setInputMode('camera')}
+                onClick={() => {
+                  setDesktopCamNotice(false);
+                  setInputMode('camera');
+                }}
                 className={`py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 ${
                   inputMode === 'camera'
                     ? 'bg-green-600 text-white shadow'
@@ -346,6 +437,12 @@ export default function ScanPage() {
                 <span>Live Web Feed</span>
               </button>
             </div>
+
+            {desktopCamNotice && inputMode === 'camera' && (
+              <div className="mb-3 px-3 py-2 rounded-lg bg-sky-500/10 border border-sky-500/30 text-[11px] text-sky-300">
+                Desktop mode: Live webcam active (native Camera app launches on mobile)
+              </div>
+            )}
 
             {inputMode === 'upload' ? (
               <>
@@ -504,7 +601,12 @@ export default function ScanPage() {
         {/* Results Panel Column */}
         <div className="lg:col-span-7">
           {result ? (
-            <ScanResultPanel result={result} />
+            <ScanResultPanel
+              result={result}
+              tankLevels={tankLevels}
+              totalSavedMl={totalSavedMl}
+              onResetTanks={handleResetTanks}
+            />
           ) : (
             <div className="bg-slate-800/40 border border-slate-700/60 rounded-2xl p-12 text-center text-slate-400 flex flex-col items-center justify-center h-full min-h-[400px]">
               <span className="text-4xl mb-3">🎯</span>
@@ -514,6 +616,140 @@ export default function ScanPage() {
               </p>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* GPS Field Disease Map & Scan Ledger */}
+      <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <span>🗺️</span>
+              <span>GPS Field Disease Map &amp; Scan Ledger</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Geotagged leaf inspections plotted by severity (Green = Healthy, Amber = Low/Medium, Red = High)
+            </p>
+          </div>
+          {fieldScans.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFieldScans([]);
+                setSelectedPinId(null);
+                localStorage.removeItem('spraybot_field_scans');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-slate-300 transition"
+            >
+              Clear Map
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Lightweight SVG Coordinate Grid Map */}
+          <div className="lg:col-span-7 bg-slate-900 border border-slate-700/70 rounded-xl p-4">
+            <svg viewBox="0 0 400 220" className="w-full h-56 rounded-lg bg-slate-950/80">
+              {/* Field grid lines */}
+              {[40, 80, 120, 160, 200, 240, 280, 320, 360].map((x) => (
+                <line key={`vx-${x}`} x1={x} y1="0" x2={x} y2="220" stroke="#1e293b" strokeWidth="1" />
+              ))}
+              {[44, 88, 132, 176].map((y) => (
+                <line key={`hy-${y}`} x1="0" y1={y} x2="400" y2={y} stroke="#1e293b" strokeWidth="1" />
+              ))}
+
+              {fieldScans.length === 0 ? (
+                <text x="200" y="114" textAnchor="middle" fill="#64748b" fontSize="12">
+                  Run a scan to plot geotagged field pins
+                </text>
+              ) : (
+                fieldScans.map((pin, idx) => {
+                  const lats = fieldScans.map((s) => s.lat);
+                  const lons = fieldScans.map((s) => s.lon);
+                  const minLat = Math.min(...lats);
+                  const maxLat = Math.max(...lats);
+                  const minLon = Math.min(...lons);
+                  const maxLon = Math.max(...lons);
+
+                  // Deterministic offset when multiple scans share identical GPS coordinates
+                  const jitterX = ((idx * 37) % 90) - 45;
+                  const jitterY = ((idx * 53) % 70) - 35;
+
+                  const x =
+                    maxLon - minLon > 0.0002
+                      ? 40 + ((pin.lon - minLon) / (maxLon - minLon)) * 320
+                      : 200 + jitterX;
+                  const y =
+                    maxLat - minLat > 0.0002
+                      ? 180 - ((pin.lat - minLat) / (maxLat - minLat)) * 140
+                      : 110 + jitterY;
+
+                  const fill =
+                    pin.severity === 'HEALTHY'
+                      ? '#22c55e'
+                      : pin.severity === 'HIGH'
+                      ? '#ef4444'
+                      : '#f59e0b';
+                  const isSel = selectedPinId === pin.id;
+
+                  return (
+                    <g
+                      key={pin.id}
+                      onClick={() => setSelectedPinId(pin.id)}
+                      className="cursor-pointer"
+                    >
+                      {isSel && (
+                        <circle cx={x} cy={y} r="13" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="3 2" />
+                      )}
+                      <circle cx={x} cy={y} r="7" fill={fill} stroke="#0f172a" strokeWidth="2" />
+                    </g>
+                  );
+                })
+              )}
+            </svg>
+          </div>
+
+          {/* Compact Scan Ledger */}
+          <div className="lg:col-span-5 space-y-2 max-h-64 overflow-y-auto pr-1">
+            {fieldScans.length === 0 ? (
+              <div className="text-xs text-slate-500 p-4 border border-dashed border-slate-700 rounded-xl text-center">
+                No field pins recorded yet.
+              </div>
+            ) : (
+              fieldScans.map((pin) => {
+                const badgeClass =
+                  pin.severity === 'HEALTHY'
+                    ? 'bg-green-500/20 text-green-400'
+                    : pin.severity === 'HIGH'
+                    ? 'bg-rose-500/20 text-rose-400'
+                    : 'bg-amber-500/20 text-amber-300';
+                return (
+                  <div
+                    key={pin.id}
+                    onClick={() => setSelectedPinId(pin.id)}
+                    className={`p-3 rounded-xl border text-xs cursor-pointer transition ${
+                      selectedPinId === pin.id
+                        ? 'bg-slate-900 border-green-500/60'
+                        : 'bg-slate-900/50 border-slate-700/60 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white">
+                        {pin.crop} — {pin.disease}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${badgeClass}`}>
+                        {pin.severity} ({pin.affected_area_pct}%)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1 font-mono">
+                      <span>📍 {pin.lat.toFixed(3)}, {pin.lon.toFixed(3)}</span>
+                      <span>{pin.tank_id} · {pin.spray_volume_ml} mL · {pin.timestamp}</span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     </div>
