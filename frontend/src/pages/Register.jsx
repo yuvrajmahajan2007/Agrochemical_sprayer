@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
+import { apiFetch } from '../api.js';
 
 export default function Register({ onRegisterSuccess, switchToLogin }) {
   const { t } = useI18n();
@@ -16,16 +17,17 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, full_name: fullName, password })
-      });
+      const data = await apiFetch(
+        '/api/auth/register',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, email, full_name: fullName, password }),
+        },
+        { onWakeup: () => setError('Waking up cloud AI server, retrying...') }
+      );
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || 'Registration failed');
-
-      localStorage.setItem('spraybot_token', data.access_token);
+      localStorage.setItem('spraybot_token', data.token || data.access_token || '');
       localStorage.setItem('spraybot_user', JSON.stringify(data.user));
       onRegisterSuccess(data.user);
     } catch (err) {

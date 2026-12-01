@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
+import { API_BASE } from '../api.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -15,8 +16,6 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
-
-  const API_BASE = import.meta.env.VITE_API_URL || '';
 
   // Wake Render backend early and capture optional GPS coordinates silently
   useEffect(() => {

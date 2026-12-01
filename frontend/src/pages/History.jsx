@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
+import { apiFetch } from '../api.js';
 
 export default function History() {
   const { t } = useI18n();
@@ -13,13 +14,10 @@ export default function History() {
   const fetchHistory = async () => {
     try {
       const token = localStorage.getItem('spraybot_token');
-      const res = await fetch('/api/history', {
+      const data = await apiFetch('/api/history', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.ok) {
-        const data = await res.json();
-        setHistory(data.history || []);
-      }
+      setHistory(data.history || []);
     } catch (err) {
       console.error(err);
     } finally {

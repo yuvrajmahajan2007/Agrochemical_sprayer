@@ -6,6 +6,7 @@ import Register from './pages/Register.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import ScanPage from './pages/ScanPage.jsx';
 import History from './pages/History.jsx';
+import { API_BASE } from './api.js';
 
 function MainApp() {
   const [user, setUser] = useState(null);
@@ -26,7 +27,7 @@ function MainApp() {
   const handleLogout = () => {
     const token = localStorage.getItem('spraybot_token');
     if (token) {
-      fetch('/api/auth/logout', {
+      fetch(`${API_BASE}/api/auth/logout`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       }).catch(console.error);

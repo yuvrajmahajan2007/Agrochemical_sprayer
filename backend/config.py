@@ -5,7 +5,12 @@ from pathlib import Path
 
 # Paths
 BASE_DIR = Path(__file__).resolve().parent
-DATABASE_PATH = BASE_DIR / "database" / "spraybot.db"
+_default_db = (
+    Path("/tmp/spraybot_users.db")
+    if os.getenv("RENDER")
+    else BASE_DIR / "database" / "spraybot.db"
+)
+DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(_default_db)))
 MODELS_DIR = BASE_DIR.parent / "models"
 
 # Ensure dirs exist

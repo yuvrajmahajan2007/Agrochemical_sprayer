@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
+import { apiFetch } from '../api.js';
 
 export default function Dashboard({ user, onStartScan }) {
   const { t } = useI18n();
@@ -13,13 +14,10 @@ export default function Dashboard({ user, onStartScan }) {
   const fetchAnalytics = async () => {
     try {
       const token = localStorage.getItem('spraybot_token');
-      const res = await fetch('/api/analytics', {
+      const data = await apiFetch('/api/analytics', {
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (res.ok) {
-        const data = await res.json();
-        setAnalytics(data);
-      }
+      setAnalytics(data);
     } catch (err) {
       console.error(err);
     } finally {

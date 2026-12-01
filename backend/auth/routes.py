@@ -1,9 +1,51 @@
-"""Authentication Blueprint routes for SprayBot using Flask server-side sessions."""
+"""Authentication Blueprint routes for SprayBot using Flask server-side sessions & bearer tokens."""
 
+import base64
+import hashlib
+import hmac
+import json
+import time
+from typing import Optional
 from flask import Blueprint, request, jsonify, session
+from backend.config import SECRET_KEY
 from .security import register_user, authenticate_user, get_user_by_id
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+
+
+def create_auth_token(user_id: int, username: str) -> str:
+    """Create a lightweight HMAC-SHA256 signed bearer token for cross-origin clients."""
+    payload = json.dumps({"uid": user_id, "usr": username, "iat": int(time.time())}).encode()
+    b64 = base64.urlsafe_b64encode(payload).decode().rstrip("=")
+    sig = hmac.new(SECRET_KEY.encode(), b64.encode(), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def verify_auth_token(token: str) -> Optional[int]:
+    """Verify HMAC-SHA256 bearer token and return user_id if valid."""
+    try:
+        b64, sig = token.split(".", 1)
+        expected = hmac.new(SECRET_KEY.encode(), b64.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        padded = b64 + "=" * (-len(b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded).decode())
+        return int(data["uid"])
+    except Exception:
+        return None
+
+
+def get_current_user_id() -> Optional[int]:
+    """Resolve user_id from Flask session cookie OR Authorization: Bearer <token>."""
+    uid = session.get("user_id")
+    if uid:
+        return int(uid)
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        if token and token not in ("null", "undefined"):
+            return verify_auth_token(token)
+    return None
 
 
 @auth_bp.route("/register", methods=["POST"])
@@ -29,17 +71,23 @@ def register():
     if not user:
         return jsonify({"error": f"Username '{username}' already exists"}), 409
 
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    token = create_auth_token(user["id"], user["username"])
+
     return jsonify({
         "message": "User registered successfully",
-        "user": user
+        "user": user,
+        "token": token,
+        "access_token": token,
     }), 201
 
 
 @auth_bp.route("/login", methods=["POST"])
 def login():
-    """Authenticates credentials and establishes server-side session.
+    """Authenticates credentials and establishes server-side session + bearer token.
 
-    Returns user object on success, or 401 on failure.
+    Returns user object + token on success, or 401 on failure.
     """
     data = request.get_json(silent=True) or {}
 
@@ -53,13 +101,16 @@ def login():
     if not user:
         return jsonify({"error": "Invalid username or password"}), 401
 
-    # Store user in server-side session
+    # Store user in server-side session and return bearer token
     session["user_id"] = user["id"]
     session["username"] = user["username"]
+    token = create_auth_token(user["id"], user["username"])
 
     return jsonify({
         "message": "Login successful",
-        "user": user
+        "user": user,
+        "token": token,
+        "access_token": token,
     }), 200
 
 
@@ -72,8 +123,8 @@ def logout():
 
 @auth_bp.route("/me", methods=["GET"])
 def get_me():
-    """Returns active session user details, or 401 if unauthenticated."""
-    user_id = session.get("user_id")
+    """Returns active session/token user details, or 401 if unauthenticated."""
+    user_id = get_current_user_id()
     if not user_id:
         return jsonify({"error": "Unauthorized: No active session"}), 401
 

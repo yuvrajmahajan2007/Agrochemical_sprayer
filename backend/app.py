@@ -13,7 +13,12 @@ import numpy as np
 
 from backend.config import SECRET_KEY
 from backend.auth.security import init_db
-from backend.auth.routes import auth_bp
+from backend.auth.routes import (
+    auth_bp,
+    get_current_user_id,
+    register as auth_register,
+    login as auth_login,
+)
 from backend.database.models import get_db_connection
 from backend.inference.pipeline import SprayBotPipeline
 from backend.hardware.pump_controller import PumpController
@@ -62,10 +67,21 @@ def login_required(f):
     """Reusable decorator protecting authenticated endpoints."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if "user_id" not in session:
+        if not get_current_user_id():
             return jsonify({"error": "Unauthorized: Authentication required"}), 401
         return f(*args, **kwargs)
     return decorated_function
+
+
+# Convenience aliases so both /api/register and /api/auth/register work
+@app.route("/api/register", methods=["POST"])
+def register_alias():
+    return auth_register()
+
+
+@app.route("/api/login", methods=["POST"])
+def login_alias():
+    return auth_login()
 
 
 @app.route("/", methods=["GET"])
@@ -94,7 +110,7 @@ def healthcheck():
 @login_required
 def get_protected_dashboard_data():
     """Protected endpoint returning user scan metrics and system parameters."""
-    user_id = session.get("user_id")
+    user_id = get_current_user_id()
 
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -203,8 +219,8 @@ def analyze_image():
         hw_telemetry = pump.off()
     result["hardware"] = hw_telemetry
 
-    # Persist to scan_history if user session is active
-    user_id = session.get("user_id")
+    # Persist to scan_history if user session or bearer token is active
+    user_id = get_current_user_id()
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -230,6 +246,39 @@ def analyze_image():
         print(f"Warning: Failed to log scan to SQLite scan_history: {e}")
 
     return jsonify(result), 200
+
+
+@app.route("/api/analytics", methods=["GET"])
+@login_required
+def get_analytics():
+    """Return flattened analytics metrics for the Dashboard page."""
+    resp, code = get_protected_dashboard_data()
+    data = resp.get_json()
+    return jsonify(data.get("metrics", {})), code
+
+
+@app.route("/api/history", methods=["GET"])
+@login_required
+def get_history():
+    """Return recent scan history rows for the authenticated user."""
+    user_id = get_current_user_id()
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, timestamp, crop_label AS crop, disease_label AS disease,
+               ai_confidence, affected_area_pct, severity, spray_decision,
+               spray_quantity_ml AS spray_volume_ml
+        FROM scan_history
+        WHERE user_id = ?
+        ORDER BY id DESC
+        LIMIT 50
+        """,
+        (user_id,),
+    )
+    rows = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return jsonify({"history": rows}), 200
 
 
 if __name__ == "__main__":
