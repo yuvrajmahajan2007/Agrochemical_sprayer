@@ -1,14 +1,94 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 
 export default function ScanPage() {
   const { t } = useI18n();
+  const [inputMode, setInputMode] = useState('upload'); // 'upload' | 'camera'
+  const [facingMode, setFacingMode] = useState('environment'); // 'environment' | 'user'
+  const [cameraError, setCameraError] = useState(null);
+  const [cameraReady, setCameraReady] = useState(false);
+
   const [imagePreview, setImagePreview] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+
   const fileInputRef = useRef(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraReady(false);
+  }, []);
+
+  // Manage live camera lifecycle when inputMode === 'camera' or facingMode changes
+  useEffect(() => {
+    if (inputMode !== 'camera') {
+      stopCameraStream();
+      setCameraError(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const startCamera = async () => {
+      stopCameraStream();
+      setCameraError(null);
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraError('Camera API is not supported in this browser or requires HTTPS.');
+        return;
+      }
+
+      try {
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode },
+            audio: false,
+          });
+        } catch {
+          // Fallback for desktop webcams that reject exact facingMode constraints
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+          setCameraReady(true);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setCameraError(
+            err.name === 'NotAllowedError'
+              ? 'Camera permission denied. Please allow camera access in your browser settings.'
+              : `Unable to access camera: ${err.message}`
+          );
+        }
+      }
+    };
+
+    startCamera();
+
+    return () => {
+      cancelled = true;
+      stopCameraStream();
+    };
+  }, [inputMode, facingMode, stopCameraStream]);
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
@@ -19,12 +99,12 @@ export default function ScanPage() {
     }
   };
 
-  const handleRunScan = async () => {
-    if (!selectedFile) return;
+  const analyzeFile = async (fileToAnalyze) => {
+    if (!fileToAnalyze) return;
 
     setLoading(true);
     const formData = new FormData();
-    formData.append('file', selectedFile);
+    formData.append('file', fileToAnalyze);
 
     try {
       const token = localStorage.getItem('spraybot_token');
@@ -44,6 +124,32 @@ export default function ScanPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleRunScan = () => analyzeFile(selectedFile);
+
+  const handleCaptureAndAnalyze = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], 'camera_capture.jpg', { type: 'image/jpeg' });
+        setSelectedFile(file);
+        setImagePreview(URL.createObjectURL(file));
+        setResult(null);
+        analyzeFile(file);
+      },
+      'image/jpeg',
+      0.92
+    );
   };
 
   // Generate synthetic test plant leaf sample directly in canvas for fast verification
@@ -95,63 +201,154 @@ export default function ScanPage() {
         {/* Upload & Input Column */}
         <div className="lg:col-span-5 space-y-4">
           <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6">
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-              accept="image/*"
-              className="hidden"
-            />
+            {/* Dual Input Mode Switcher */}
+            <div className="flex rounded-xl bg-slate-900 p-1 border border-slate-700 mb-4 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setInputMode('upload')}
+                className={`flex-1 py-2 px-3 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                  inputMode === 'upload'
+                    ? 'bg-green-600 text-white shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <span>📁</span>
+                <span>Upload File</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('camera')}
+                className={`flex-1 py-2 px-3 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                  inputMode === 'camera'
+                    ? 'bg-green-600 text-white shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <span>📷</span>
+                <span>Use Camera</span>
+              </button>
+            </div>
 
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-slate-600 hover:border-green-500 rounded-xl p-8 text-center cursor-pointer transition bg-slate-900/40 hover:bg-slate-900/80 aspect-video flex flex-col items-center justify-center"
-            >
-              {imagePreview ? (
-                <img
-                  src={imagePreview}
-                  alt="Leaf Preview"
-                  className="w-full h-full object-contain rounded-lg"
+            {inputMode === 'upload' ? (
+              <>
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                  accept="image/*"
+                  className="hidden"
                 />
-              ) : (
-                <div className="space-y-2">
-                  <span className="text-4xl block">🍃</span>
-                  <span className="text-sm font-medium text-white block">
-                    {t('scan.upload_btn')}
-                  </span>
-                  <span className="text-xs text-slate-400 block">
-                    Drag and drop or browse high-res camera capture
-                  </span>
+
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className="border-2 border-dashed border-slate-600 hover:border-green-500 rounded-xl p-8 text-center cursor-pointer transition bg-slate-900/40 hover:bg-slate-900/80 aspect-video flex flex-col items-center justify-center"
+                >
+                  {imagePreview ? (
+                    <img
+                      src={imagePreview}
+                      alt="Leaf Preview"
+                      className="w-full h-full object-contain rounded-lg"
+                    />
+                  ) : (
+                    <div className="space-y-2">
+                      <span className="text-4xl block">🍃</span>
+                      <span className="text-sm font-medium text-white block">
+                        {t('scan.upload_btn')}
+                      </span>
+                      <span className="text-xs text-slate-400 block">
+                        Drag and drop or browse high-res camera capture
+                      </span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            <div className="flex gap-2 mt-4">
-              <button
-                onClick={() => handleLoadDemoSample('diseased')}
-                className="flex-1 py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-xs text-slate-200 rounded-lg transition"
-              >
-                Sample: Diseased Leaf
-              </button>
-              <button
-                onClick={() => handleLoadDemoSample('healthy')}
-                className="flex-1 py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-xs text-slate-200 rounded-lg transition"
-              >
-                Sample: Healthy Leaf
-              </button>
-            </div>
+                <div className="flex gap-2 mt-4">
+                  <button
+                    onClick={() => handleLoadDemoSample('diseased')}
+                    className="flex-1 py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-xs text-slate-200 rounded-lg transition"
+                  >
+                    Sample: Diseased Leaf
+                  </button>
+                  <button
+                    onClick={() => handleLoadDemoSample('healthy')}
+                    className="flex-1 py-1.5 px-3 bg-slate-700 hover:bg-slate-600 text-xs text-slate-200 rounded-lg transition"
+                  >
+                    Sample: Healthy Leaf
+                  </button>
+                </div>
 
-            <button
-              disabled={!selectedFile || loading}
-              onClick={handleRunScan}
-              className="w-full mt-4 bg-green-600 hover:bg-green-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2"
-            >
-              {loading ? (
-                <span>⏳ {t('scan.analyzing')}</span>
-              ) : (
-                <span>⚡ Run Precision 6-Stage Scan</span>
-              )}
-            </button>
+                <button
+                  disabled={!selectedFile || loading}
+                  onClick={handleRunScan}
+                  className="w-full mt-4 bg-green-600 hover:bg-green-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2"
+                >
+                  {loading ? (
+                    <span>⏳ {t('scan.analyzing')}</span>
+                  ) : (
+                    <span>⚡ Run Precision 6-Stage Scan</span>
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="relative rounded-xl overflow-hidden border border-slate-600 bg-black aspect-video flex items-center justify-center">
+                  {cameraError ? (
+                    <div className="p-6 text-center space-y-2">
+                      <span className="text-3xl block">🚫</span>
+                      <p className="text-xs text-rose-400 font-medium">{cameraError}</p>
+                    </div>
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                </div>
+
+                {imagePreview && (
+                  <div className="mt-3 flex items-center gap-3 bg-slate-900/60 border border-slate-700/60 rounded-lg p-2">
+                    <img
+                      src={imagePreview}
+                      alt="Last Capture"
+                      className="w-12 h-12 object-cover rounded border border-slate-600"
+                    />
+                    <span className="text-xs text-slate-300">
+                      Last captured frame (<code className="text-green-400">camera_capture.jpg</code>)
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex gap-2 mt-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
+                    }
+                    className="py-2.5 px-3 bg-slate-700 hover:bg-slate-600 text-xs font-medium text-slate-200 rounded-xl transition flex items-center gap-1.5"
+                    title="Toggle front/rear camera"
+                  >
+                    <span>🔄</span>
+                    <span>Switch Camera ({facingMode === 'environment' ? 'Rear' : 'Front'})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!cameraReady || !!cameraError || loading}
+                    onClick={handleCaptureAndAnalyze}
+                    className="flex-1 bg-green-600 hover:bg-green-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2 text-sm"
+                  >
+                    {loading ? (
+                      <span>⏳ {t('scan.analyzing')}</span>
+                    ) : (
+                      <span>📸 Capture &amp; Analyze</span>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {/* 6-Stage Pipeline Progression Tracker */}
