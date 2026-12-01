@@ -5,6 +5,7 @@ import { apiFetch } from '../api.js';
 export default function Dashboard({ user, onStartScan }) {
   const { t } = useI18n();
   const [analytics, setAnalytics] = useState(null);
+  const [history, setHistory] = useState([]);
 
   useEffect(() => {
     const token = localStorage.getItem('spraybot_token');
@@ -14,6 +15,12 @@ export default function Dashboard({ user, onStartScan }) {
     })
       .then((data) => setAnalytics(data))
       .catch((err) => console.error('Analytics load failed:', err));
+
+    apiFetch('/api/history', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((data) => setHistory(data.history || []))
+      .catch((err) => console.error('History load failed:', err));
   }, []);
 
   return (
@@ -85,6 +92,106 @@ export default function Dashboard({ user, onStartScan }) {
           <span className="text-xs text-slate-500 mt-1 block">Single-nozzle micro-dosage</span>
         </div>
       </div>
+
+      {/* 7-Day Outbreak & Re-Spray Alert Tracker */}
+      {(() => {
+        const recent = history.slice(0, 6);
+        const now = Date.now();
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+        const latestDiseased = recent.find(
+          (row) => row.spray_decision === 'ON' || (row.severity && row.severity !== 'HEALTHY')
+        );
+
+        let reinspectBanner = null;
+        if (latestDiseased) {
+          const ts = Date.parse(latestDiseased.timestamp) || now;
+          const elapsedMs = Math.max(0, now - ts);
+          if (elapsedMs <= sevenDaysMs) {
+            const daysLeft = Math.max(1, Math.ceil((sevenDaysMs - elapsedMs) / (24 * 60 * 60 * 1000)));
+            reinspectBanner = `Re-inspect ${latestDiseased.crop || 'Cotton'} plot in ${daysLeft} day${daysLeft > 1 ? 's' : ''} to verify recovery.`;
+          }
+        }
+
+        // Check if 2+ consecutive recent scans show rising infection severity (>15%)
+        let outbreakAlert = false;
+        for (let i = 0; i < recent.length - 1; i++) {
+          const newer = Number(recent[i].affected_area_pct || 0);
+          const older = Number(recent[i + 1].affected_area_pct || 0);
+          if (newer > 15 && older > 15 && newer > older) {
+            outbreakAlert = true;
+            break;
+          }
+        }
+
+        return (
+          <div className="bg-slate-800 border border-slate-700/80 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <span>📈</span>
+                  <span>Field Health &amp; 7-Day Follow-Up Tracker</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Severity progression across recent Neon PostgreSQL scans
+                </p>
+              </div>
+              {reinspectBanner && (
+                <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-semibold">
+                  ⏱️ {reinspectBanner}
+                </span>
+              )}
+            </div>
+
+            {outbreakAlert && (
+              <div className="bg-rose-950/50 border border-rose-500/60 text-rose-200 p-4 rounded-xl text-xs flex items-center gap-3">
+                <span className="text-xl">🚨</span>
+                <div>
+                  <p className="font-bold text-rose-300 uppercase tracking-wider">
+                    Outbreak Warning: Rising Infection Severity (&gt;15%)
+                  </p>
+                  <p className="text-rose-200/80 mt-0.5">
+                    2+ consecutive scans show escalating leaf infection. Schedule immediate targeted re-spray.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {recent.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No scan history yet. Run your first Precision Scan to track 7-day field recovery.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
+                {recent.map((row) => {
+                  const area = Number(row.affected_area_pct || 0);
+                  const isHigh = area > 15;
+                  return (
+                    <div
+                      key={row.id}
+                      className={`p-3 rounded-xl border text-xs ${
+                        isHigh
+                          ? 'bg-rose-950/25 border-rose-700/50'
+                          : area > 0
+                          ? 'bg-amber-950/20 border-amber-700/40'
+                          : 'bg-emerald-950/20 border-emerald-700/40'
+                      }`}
+                    >
+                      <div className="font-semibold text-white truncate">{row.crop}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{row.disease}</div>
+                      <div className={`text-sm font-bold mt-1 ${
+                        isHigh ? 'text-rose-400' : area > 0 ? 'text-amber-300' : 'text-emerald-400'
+                      }`}>
+                        {area}%
+                      </div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{row.severity}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

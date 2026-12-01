@@ -18,9 +18,19 @@ export default function History() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-white">{t('nav.history')}</h2>
-        <p className="text-sm text-slate-400 mt-1">Audit log of all processed field scans and actuator decisions</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-white">{t('nav.history')}</h2>
+          <p className="text-sm text-slate-400 mt-1">Audit log of all processed field scans and actuator decisions</p>
+        </div>
+        {history.length >= 2 &&
+          Number(history[0].affected_area_pct || 0) > 15 &&
+          Number(history[1].affected_area_pct || 0) > 15 &&
+          Number(history[0].affected_area_pct || 0) > Number(history[1].affected_area_pct || 0) && (
+            <span className="px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold">
+              🚨 Outbreak Trend: Rising Severity (&gt;15%)
+            </span>
+          )}
       </div>
 
       <div className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-xl">

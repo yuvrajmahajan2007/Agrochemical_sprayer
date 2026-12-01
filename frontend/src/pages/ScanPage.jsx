@@ -19,6 +19,15 @@ export default function ScanPage() {
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
 
+  // HC-SR04 Ultrasonic Canopy Height & Wind Sensor Fusion state
+  const [windSpeedKmh, setWindSpeedKmh] = useState(6.0);
+  const [canopyHeightCm, setCanopyHeightCm] = useState(30);
+
+  // Hands-Free Voice Command Assistant state
+  const [listeningVoice, setListeningVoice] = useState(false);
+  const [voiceToast, setVoiceToast] = useState('');
+  const [printTrigger, setPrintTrigger] = useState(0);
+
   const [tankLevels, setTankLevels] = useState(() => {
     try {
       return (
@@ -227,6 +236,9 @@ export default function ScanPage() {
         { onWakeup: () => setLoadingText('Waking up cloud server...') }
       );
       setResult(data);
+      if (data?.weather?.wind_speed_kmh !== undefined && data?.weather?.wind_speed_kmh !== null) {
+        setWindSpeedKmh(Number(data.weather.wind_speed_kmh));
+      }
 
       // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger
       if (data && data.status !== 'REJECTED_NO_PLANT') {
@@ -359,6 +371,79 @@ export default function ScanPage() {
     }
   };
 
+  const handleVoiceCommand = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceToast('Voice commands not supported in this browser (try Chrome/Edge).');
+      setTimeout(() => setVoiceToast(''), 4000);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = lang === 'mr' ? 'mr-IN' : 'en-IN';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 3;
+
+    setListeningVoice(true);
+    setVoiceToast('Listening... Speak in मराठी or English');
+
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results[0])
+        .map((r) => r.transcript)
+        .join(' | ')
+        .toLowerCase();
+
+      setVoiceToast(`🎤 Heard: "${event.results[0][0].transcript}"`);
+
+      if (
+        transcript.includes('start scan') ||
+        transcript.includes('scan') ||
+        transcript.includes('फवारणी सुरू करा') ||
+        transcript.includes('स्कॅन करा')
+      ) {
+        if (selectedFile) {
+          analyzeFile(selectedFile);
+        } else if (inputMode === 'camera') {
+          handleCaptureAndAnalyze();
+        } else {
+          setVoiceToast('🎤 Heard "Start Scan" — please select or capture a leaf first.');
+        }
+      } else if (
+        transcript.includes('refill') ||
+        transcript.includes('टाकी भरा')
+      ) {
+        handleResetTanks();
+        setVoiceToast('🎤 Heard "Refill Tank" — Tank A & Tank B refilled to 100% (5000 mL).');
+      } else if (
+        transcript.includes('download slip') ||
+        transcript.includes('print prescription') ||
+        transcript.includes('prescription') ||
+        transcript.includes('पावती डाउनलोड करा')
+      ) {
+        if (result) {
+          setPrintTrigger((c) => c + 1);
+          setVoiceToast('🎤 Heard "Download Slip" — opening Farmer Prescription.');
+        } else {
+          setVoiceToast('🎤 Heard "Download Slip" — run a scan first.');
+        }
+      }
+      setTimeout(() => setVoiceToast(''), 4500);
+    };
+
+    recognition.onerror = (err) => {
+      setVoiceToast(`Voice error: ${err.error || 'could not recognize'}`);
+      setListeningVoice(false);
+      setTimeout(() => setVoiceToast(''), 3500);
+    };
+
+    recognition.onend = () => {
+      setListeningVoice(false);
+    };
+
+    recognition.start();
+  };
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -366,10 +451,22 @@ export default function ScanPage() {
           <h2 className="text-2xl font-bold text-white">{t('scan.title')}</h2>
           <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <span className="px-3 py-2 rounded-xl border text-xs font-semibold bg-emerald-500/15 border-emerald-500/30 text-emerald-300">
             🟢 Cloud ResNet-50 AI Online
           </span>
+          <button
+            type="button"
+            onClick={handleVoiceCommand}
+            className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center gap-1.5 ${
+              listeningVoice
+                ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                : 'bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-500/40 text-indigo-200'
+            }`}
+          >
+            <span>🎙️</span>
+            <span>{listeningVoice ? 'Listening...' : 'Voice Command (मराठी / EN)'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setLang(lang === 'mr' ? 'en' : 'mr')}
@@ -380,6 +477,12 @@ export default function ScanPage() {
           </button>
         </div>
       </div>
+
+      {voiceToast && (
+        <div className="bg-indigo-950/60 border border-indigo-500/40 text-indigo-200 px-4 py-2.5 rounded-xl text-xs font-medium">
+          {voiceToast}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* Upload & Input Column */}
@@ -605,6 +708,11 @@ export default function ScanPage() {
               tankLevels={tankLevels}
               totalSavedMl={totalSavedMl}
               onResetTanks={handleResetTanks}
+              windSpeedKmh={windSpeedKmh}
+              onWindChange={setWindSpeedKmh}
+              canopyHeightCm={canopyHeightCm}
+              onCanopyHeightChange={setCanopyHeightCm}
+              printTrigger={printTrigger}
             />
           ) : (
             <div className="bg-slate-800/40 border border-slate-700/60 rounded-2xl p-12 text-center text-slate-400 flex flex-col items-center justify-center h-full min-h-[400px]">

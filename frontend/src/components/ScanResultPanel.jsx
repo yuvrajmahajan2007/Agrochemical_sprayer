@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import QRCode from 'qrcode';
 import { useI18n } from '../i18n/index.jsx';
 
 export default function ScanResultPanel({
@@ -6,10 +7,16 @@ export default function ScanResultPanel({
   tankLevels = { TANK_A: 4400, TANK_B: 4700 },
   totalSavedMl = 0,
   onResetTanks,
+  windSpeedKmh = 6.0,
+  onWindChange,
+  canopyHeightCm = 30,
+  onCanopyHeightChange,
+  printTrigger = 0,
 }) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState('overlay'); // 'overlay' | 'mask'
   const [copiedPacket, setCopiedPacket] = useState(false);
+  const printFnRef = useRef(null);
 
   // ── Pump Simulation State ──
   const [pumpCountdown, setPumpCountdown] = useState(null);  // null = idle
@@ -54,6 +61,12 @@ export default function ScanResultPanel({
 
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [result]);
+
+  useEffect(() => {
+    if (printTrigger > 0 && printFnRef.current) {
+      printFnRef.current();
+    }
+  }, [printTrigger]);
 
   if (!result) return null;
 
@@ -410,19 +423,43 @@ export default function ScanResultPanel({
         </div>
       )}
 
-      {/* Live ESP32 Rover & Solenoid Telemetry (Digital Twin) */}
+      {/* Live ESP32 Rover & Solenoid Telemetry (Digital Twin) + Drift Sensor Fusion */}
       {(() => {
+        const windFactor = (Number(windSpeedKmh) / 20) * 60;
+        const heightFactor =
+          canopyHeightCm > 35
+            ? ((canopyHeightCm - 35) / 25) * 45
+            : canopyHeightCm < 20
+            ? 10
+            : 0;
+        let driftRiskPct = Math.round(Math.min(100, Math.max(0, windFactor + heightFactor)));
+        const highDriftLockout = windSpeedKmh > 15 || canopyHeightCm > 45;
+        if (highDriftLockout) {
+          driftRiskPct = Math.max(driftRiskPct, 68);
+        }
+
+        const effectiveSpraying = isSpraying && !highDriftLockout;
+        let pwmDuty = 0;
+        if (effectiveSpraying) {
+          if (windSpeedKmh >= 10) {
+            pwmDuty = Math.round(95 - ((windSpeedKmh - 10) / 5) * 40); // 55%..95% dynamic throttle
+          } else {
+            pwmDuty = 85;
+          }
+        }
+
         const zones = nozzleGrid?.zones || {};
         const activeNozzlesList = [
           zones.left ? 'N1' : null,
           zones.center ? 'N2' : null,
           zones.right ? 'N3' : null,
         ].filter(Boolean);
-        const activeNozzleCode = isSpraying && activeNozzlesList.length > 0 ? activeNozzlesList.join('+') : 'N0';
+        const activeNozzleCode =
+          effectiveSpraying && activeNozzlesList.length > 0 ? activeNozzlesList.join('+') : 'N0';
         const durationMs = Math.round((result.spray_duration_sec || 0) * 1000);
-        const espPacket = isSpraying
-          ? `$SPRAY,${activeNozzleCode},PWM85,${result.tank_id || 'TANK_A'},${durationMs}ms*CS`
-          : '$STANDBY,N0,PWM0,NONE,0ms*CS';
+        const espPacket = effectiveSpraying
+          ? `$SPRAY,${activeNozzleCode},PWM${pwmDuty},${result.tank_id || 'TANK_A'},${durationMs}ms,DRIFT${driftRiskPct}*CS`
+          : `$STANDBY,N0,PWM0,NONE,0ms,DRIFT${driftRiskPct}*CS`;
 
         const handleCopyPacket = () => {
           if (navigator.clipboard) {
@@ -457,6 +494,67 @@ export default function ScanResultPanel({
               </div>
             </div>
 
+            {/* HC-SR04 Ultrasonic + Wind Sensor Fusion Sliders */}
+            <div className="bg-slate-800/70 border border-slate-700/60 rounded-lg p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <span>📡</span>
+                  <span>Spray Drift &amp; Micro-Climate Sensor Fusion (HC-SR04 + Anemometer)</span>
+                </span>
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  highDriftLockout
+                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                    : driftRiskPct > 35
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                }`}>
+                  {highDriftLockout
+                    ? `HIGH DRIFT RISK (${driftRiskPct}%) — LOCKOUT`
+                    : `DRIFT RISK: ${driftRiskPct}%`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span>Wind Speed</span>
+                    <span className="font-mono font-bold text-cyan-300">{windSpeedKmh} km/h</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="30"
+                    step="0.5"
+                    value={windSpeedKmh}
+                    onChange={(e) => onWindChange && onWindChange(Number(e.target.value))}
+                    className="w-full accent-cyan-500"
+                  />
+                  <span className="text-[10px] text-slate-400">
+                    10–15 km/h: dynamic PWM throttle · &gt;15 km/h: Drift Lockout
+                  </span>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-slate-300 mb-1">
+                    <span>Ultrasonic Canopy Height (HC-SR04)</span>
+                    <span className="font-mono font-bold text-emerald-300">{canopyHeightCm} cm</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="15"
+                    max="60"
+                    step="1"
+                    value={canopyHeightCm}
+                    onChange={(e) => onCanopyHeightChange && onCanopyHeightChange(Number(e.target.value))}
+                    className="w-full accent-emerald-500"
+                  />
+                  <span className="text-[10px] text-slate-400">
+                    Optimal: 25–35 cm · &gt;45 cm: Drift Lockout
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Dual-Tank 5000 mL Level Gauges */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
@@ -475,7 +573,7 @@ export default function ScanResultPanel({
                   barColor: 'bg-amber-500',
                 },
               ].map((tank) => {
-                const isActive = result.tank_id === tank.id && isSpraying;
+                const isActive = result.tank_id === tank.id && effectiveSpraying;
                 const pct = Math.max(0, Math.min(100, (tank.vol / 5000) * 100));
                 return (
                   <div
@@ -512,14 +610,14 @@ export default function ScanResultPanel({
               </div>
               <div className="bg-slate-800/70 border border-slate-700/50 rounded-lg p-2.5">
                 <span className="text-[10px] text-slate-400 uppercase block">Diaphragm Pump Flow</span>
-                <span className={`font-mono font-bold ${isSpraying ? 'text-cyan-400' : 'text-slate-400'}`}>
-                  {isSpraying ? '0.45 L/min' : '0.00 L/min'}
+                <span className={`font-mono font-bold ${effectiveSpraying ? 'text-cyan-400' : 'text-slate-400'}`}>
+                  {effectiveSpraying ? '0.45 L/min' : '0.00 L/min'}
                 </span>
               </div>
               <div className="bg-slate-800/70 border border-slate-700/50 rounded-lg p-2.5">
                 <span className="text-[10px] text-slate-400 uppercase block">Solenoid PWM Duty</span>
-                <span className={`font-mono font-bold ${isSpraying ? 'text-rose-400' : 'text-slate-400'}`}>
-                  {isSpraying ? '85% Active' : '0% Closed'}
+                <span className={`font-mono font-bold ${effectiveSpraying ? 'text-rose-400' : 'text-slate-400'}`}>
+                  {effectiveSpraying ? `${pwmDuty}% Active` : '0% Closed'}
                 </span>
               </div>
             </div>
@@ -606,7 +704,7 @@ export default function ScanResultPanel({
           : Math.round(blanketChemAcreMl * (targetedCostInr / blanketCostInr));
         const chemSavedAcreMl = blanketChemAcreMl - targetedChemAcreMl;
 
-        const handlePrintPrescription = () => {
+        const handlePrintPrescription = async () => {
           const cropEn = result.crop_label || result.crop || 'Crop';
           const cropMr =
             result.crop === 'sorghum' ? 'ज्वारी (Sorghum)' : result.crop === 'cotton' ? 'कापूस (Cotton)' : cropEn;
@@ -620,15 +718,25 @@ export default function ScanResultPanel({
               ? 'Tank A (Fungicide / बुरशीनाशक)'
               : 'None (फवारणी बंद)';
 
-          const win = window.open('', '_blank', 'width=760,height=840');
+          const passId = `SB-${Date.now().toString(36).toUpperCase()}`;
+          const isoDate = new Date().toISOString().split('T')[0];
+          const qrPayload = `SPRAYBOT|ID:${passId}|CROP:${result.crop || 'unknown'}|DISEASE:${diseaseEn}|CHEM:${chemicalEn}|TANK:${result.tank_id || 'NONE'}|COST:₹${targetedCostInr}|DATE:${isoDate}`;
+          let qrDataUrl = '';
+          try {
+            qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 132, margin: 1 });
+          } catch {
+            qrDataUrl = '';
+          }
+
+          const win = window.open('', '_blank', 'width=760,height=880');
           if (!win) return;
           win.document.write(`<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>SprayBot Farmer Prescription Slip</title>
+  <title>SprayBot Farmer Prescription Slip - ${passId}</title>
   <style>
-    body { font-family: Arial, sans-serif; padding: 28px; color: #0f172a; max-width: 700px; margin: auto; }
+    body { font-family: Arial, sans-serif; padding: 28px; color: #0f172a; max-width: 720px; margin: auto; }
     .header { border-bottom: 2px solid #16a34a; padding-bottom: 12px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; }
     .brand { font-size: 22px; font-weight: bold; color: #15803d; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
@@ -636,7 +744,8 @@ export default function ScanResultPanel({
     .label { font-size: 11px; text-transform: uppercase; color: #475569; margin-bottom: 4px; }
     .val { font-size: 14px; font-weight: bold; }
     .box { border: 1px solid #16a34a; border-radius: 8px; padding: 12px 14px; background: #f0fdf4; margin-bottom: 14px; }
-    .footer { font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; margin-top: 20px; }
+    .qr-row { display: flex; align-items: center; gap: 16px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; background: #ffffff; }
+    .footer { font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; margin-top: 16px; }
   </style>
 </head>
 <body>
@@ -645,7 +754,10 @@ export default function ScanResultPanel({
       <div class="brand">🌱 SprayBot Precision Agriculture</div>
       <div style="font-size:12px;color:#475569;">शेतकरी औषध शिफारस पत्रक / Farmer Prescription Slip</div>
     </div>
-    <div style="font-size:11px;color:#475569;">${new Date().toLocaleString()}</div>
+    <div style="text-align:right;font-size:11px;color:#475569;">
+      <div><strong>Pass ID:</strong> ${passId}</div>
+      <div>${new Date().toLocaleString()}</div>
+    </div>
   </div>
 
   <div class="grid">
@@ -664,6 +776,15 @@ export default function ScanResultPanel({
     <div style="font-size:13px;line-height:1.5;">${actionEn}</div>
   </div>
 
+  <div class="qr-row">
+    ${qrDataUrl ? `<img src="${qrDataUrl}" alt="Digital Spray Pass QR" style="width:110px;height:110px;" />` : ''}
+    <div>
+      <div class="label">Digital Spray Pass (Krishi Seva Kendra Verification)</div>
+      <div class="val" style="font-size:13px;margin-bottom:4px;">Pass ID: ${passId}</div>
+      <div style="font-size:11px;color:#475569;word-break:break-all;font-family:monospace;">${qrPayload}</div>
+    </div>
+  </div>
+
   <div class="footer">
     Generated by SprayBot Cloud ResNet-50 AI &amp; ESP32 Targeted Micro-Dosing System.
   </div>
@@ -672,6 +793,8 @@ export default function ScanResultPanel({
 </html>`);
           win.document.close();
         };
+
+        printFnRef.current = handlePrintPrescription;
 
         return (
           <div className="bg-emerald-950/20 border border-emerald-700/50 rounded-xl p-5 space-y-4">
