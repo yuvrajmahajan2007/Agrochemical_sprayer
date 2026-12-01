@@ -3,6 +3,7 @@
 import os
 import sqlite3
 from typing import Any
+from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 from backend.config import DATABASE_PATH
 
 
@@ -65,6 +66,10 @@ def get_db_connection():
         db_url = os.getenv("DATABASE_URL", "").strip()
         if db_url.startswith("postgres://"):
             db_url = "postgresql://" + db_url[len("postgres://"):]
+        # Strip channel_binding query param (Neon URLs) if present so libpq/psycopg2 accepts sslmode=require cleanly
+        parsed = urlparse(db_url)
+        filtered_qs = [(k, v) for k, v in parse_qsl(parsed.query) if k.lower() != "channel_binding"]
+        db_url = urlunparse(parsed._replace(query=urlencode(filtered_qs)))
         conn = psycopg2.connect(db_url)
         return _PgConnWrapper(conn)
 
