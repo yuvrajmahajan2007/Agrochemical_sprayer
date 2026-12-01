@@ -57,7 +57,8 @@ def register():
     """
     data = request.get_json(silent=True) or {}
 
-    username = (data.get("username") or "").strip()
+    username = (data.get("username") or "").strip().lower()
+    email = (data.get("email") or "").strip()
     full_name = (data.get("full_name") or "").strip()
     password = data.get("password") or ""
 
@@ -67,7 +68,7 @@ def register():
     if len(password) < 6:
         return jsonify({"error": "Password must be at least 6 characters long"}), 400
 
-    user = register_user(username=username, full_name=full_name, password=password)
+    user = register_user(username=username, full_name=full_name, password=password, email=email)
     if not user:
         return jsonify({"error": f"Username '{username}' already exists"}), 409
 
@@ -91,7 +92,7 @@ def login():
     """
     data = request.get_json(silent=True) or {}
 
-    username = (data.get("username") or "").strip()
+    username = (data.get("username") or "").strip().lower()
     password = data.get("password") or ""
 
     if not username or not password:

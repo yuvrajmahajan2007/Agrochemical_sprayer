@@ -138,8 +138,8 @@ export async function registerHybrid({ username, email, full_name, password }) {
   };
 
   if (typeof navigator !== 'undefined' && navigator.onLine) {
-    try {
-      const res = await fetchWithTimeout(
+    const attemptRegister = () =>
+      fetchWithTimeout(
         `${API_BASE}/api/register`,
         {
           method: 'POST',
@@ -151,26 +151,37 @@ export async function registerHybrid({ username, email, full_name, password }) {
             password,
           }),
         },
-        6000
+        15000
       );
-      const raw = await res.text();
-      const data = raw ? JSON.parse(raw) : {};
-      if (res.ok && data.user) {
-        upsertLocalUser({
-          id: data.user.id,
-          username: cleanUser,
-          email: (email || '').trim(),
-          full_name: data.user.full_name || full_name || cleanUser,
-          password,
-        });
-        return {
-          user: data.user,
-          token: data.token || data.access_token || `cloud-${data.user.id}`,
-        };
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await attemptRegister();
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, 4000));
+          continue;
+        }
+        const raw = await res.text();
+        const data = raw ? JSON.parse(raw) : {};
+        if (res.ok && data.user) {
+          upsertLocalUser({
+            id: data.user.id,
+            username: cleanUser,
+            email: data.user.email || (email || '').trim(),
+            full_name: data.user.full_name || full_name || cleanUser,
+            password,
+          });
+          return {
+            user: data.user,
+            token: data.token || data.access_token || `cloud-${data.user.id}`,
+          };
+        }
+        break;
+      } catch {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 4000));
+        }
       }
-      // Do not block registration if Render is cold-starting/sleeping
-    } catch {
-      // Network timeout / sleeping Render server: succeed cleanly with local account
     }
   }
 
@@ -198,7 +209,7 @@ export async function loginHybrid({ username, password }) {
     };
   }
 
-  // 2. If not found locally and online, query backend with 1 retry on 502/503/504 cold start
+  // 2. If not found locally and online, query backend with 15s timeout + 1 retry for Render cold start
   if (typeof navigator !== 'undefined' && navigator.onLine) {
     const attemptLogin = () =>
       fetchWithTimeout(
@@ -208,35 +219,42 @@ export async function loginHybrid({ username, password }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password }),
         },
-        8000
+        15000
       );
 
-    try {
-      let res = await attemptLogin();
-      if (res.status === 502 || res.status === 503 || res.status === 504) {
-        await new Promise((r) => setTimeout(r, 3000));
-        res = await attemptLogin();
-      }
-      const raw = await res.text();
-      const data = raw ? JSON.parse(raw) : {};
-      if (res.ok && data.user) {
-        upsertLocalUser({
-          id: data.user.id,
-          username: cleanUser,
-          full_name: data.user.full_name || cleanUser,
-          password,
-        });
-        return {
-          user: data.user,
-          token: data.token || data.access_token || `cloud-${data.user.id}`,
-        };
-      }
-      if (res.status === 401) {
-        throw new Error(data.error || 'Invalid username or password.');
-      }
-    } catch (err) {
-      if (err.message && err.message.includes('Invalid username or password')) {
-        throw err;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await attemptLogin();
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 4000));
+          continue;
+        }
+        const raw = await res.text();
+        const data = raw ? JSON.parse(raw) : {};
+        if (res.ok && data.user) {
+          upsertLocalUser({
+            id: data.user.id,
+            username: cleanUser,
+            email: data.user.email || '',
+            full_name: data.user.full_name || cleanUser,
+            password,
+          });
+          return {
+            user: data.user,
+            token: data.token || data.access_token || `cloud-${data.user.id}`,
+          };
+        }
+        if (res.status === 401) {
+          throw new Error(data.error || 'Invalid username or password.');
+        }
+        break;
+      } catch (err) {
+        if (err.message && err.message.includes('Invalid username or password')) {
+          throw err;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 4000));
+        }
       }
     }
   }

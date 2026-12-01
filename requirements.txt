@@ -18,6 +18,7 @@ Pillow>=10.0
 
 # Auth & Security
 Werkzeug>=3.0
+psycopg2-binary>=2.9
 
 # Hardware simulation (optional — virtual mode if unavailable)
 pyserial>=3.5
