@@ -11,8 +11,20 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.warn('Service worker registration failed:', err);
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => {
+        window.__SPRAYBOT_OFFLINE_READY = true;
+      })
+      .catch((err) => {
+        console.warn('Service worker registration failed:', err);
+      });
+
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'SW_READY') {
+        window.__SPRAYBOT_OFFLINE_READY = true;
+      }
     });
   });
 }
