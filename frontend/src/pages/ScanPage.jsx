@@ -21,9 +21,14 @@ export default function ScanPage() {
 
   const [tankLevels, setTankLevels] = useState(() => {
     try {
-      return JSON.parse(localStorage.getItem('spraybot_tank_levels')) || { TANK_A: 1000, TANK_B: 1000 };
+      return (
+        JSON.parse(localStorage.getItem('spraybot_tank_levels_5l')) || {
+          TANK_A: 4400,
+          TANK_B: 4700,
+        }
+      );
     } catch {
-      return { TANK_A: 1000, TANK_B: 1000 };
+      return { TANK_A: 4400, TANK_B: 4700 };
     }
   });
 
@@ -229,11 +234,12 @@ export default function ScanPage() {
         const activeTank = data.tank_id;
         if (data.spray_decision === 'ON' && (activeTank === 'TANK_A' || activeTank === 'TANK_B')) {
           setTankLevels((prev) => {
+            const defaultVol = activeTank === 'TANK_A' ? 4400 : 4700;
             const next = {
               ...prev,
-              [activeTank]: Math.max(0, Number(((prev[activeTank] ?? 1000) - usedMl).toFixed(1))),
+              [activeTank]: Math.max(0, Number(((prev[activeTank] ?? defaultVol) - usedMl).toFixed(1))),
             };
-            localStorage.setItem('spraybot_tank_levels', JSON.stringify(next));
+            localStorage.setItem('spraybot_tank_levels_5l', JSON.stringify(next));
             return next;
           });
         }
@@ -337,10 +343,10 @@ export default function ScanPage() {
   };
 
   const handleResetTanks = () => {
-    const fresh = { TANK_A: 1000, TANK_B: 1000 };
+    const fresh = { TANK_A: 5000, TANK_B: 5000 };
     setTankLevels(fresh);
     setTotalSavedMl(0);
-    localStorage.setItem('spraybot_tank_levels', JSON.stringify(fresh));
+    localStorage.setItem('spraybot_tank_levels_5l', JSON.stringify(fresh));
     localStorage.setItem('spraybot_chem_saved', '0');
   };
 

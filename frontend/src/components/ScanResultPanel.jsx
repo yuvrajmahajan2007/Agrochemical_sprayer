@@ -3,12 +3,13 @@ import { useI18n } from '../i18n/index.jsx';
 
 export default function ScanResultPanel({
   result,
-  tankLevels = { TANK_A: 1000, TANK_B: 1000 },
+  tankLevels = { TANK_A: 4400, TANK_B: 4700 },
   totalSavedMl = 0,
   onResetTanks,
 }) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState('overlay'); // 'overlay' | 'mask'
+  const [copiedPacket, setCopiedPacket] = useState(false);
 
   // ── Pump Simulation State ──
   const [pumpCountdown, setPumpCountdown] = useState(null);  // null = idle
@@ -409,77 +410,141 @@ export default function ScanResultPanel({
         </div>
       )}
 
-      {/* Dual-Tank Manifold Status Card */}
-      <div className="bg-slate-900/60 border border-slate-700 rounded-xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-lg">🧪</span>
-            <span className="text-xs font-bold uppercase tracking-wider text-white">
-              Dual-Tank Closed-Loop Manifold
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold text-emerald-400">
-              Saved vs Blanket (75 mL/scan): {totalSavedMl.toFixed(1)} mL
-            </span>
-            {onResetTanks && (
+      {/* Live ESP32 Rover & Solenoid Telemetry (Digital Twin) */}
+      {(() => {
+        const zones = nozzleGrid?.zones || {};
+        const activeNozzlesList = [
+          zones.left ? 'N1' : null,
+          zones.center ? 'N2' : null,
+          zones.right ? 'N3' : null,
+        ].filter(Boolean);
+        const activeNozzleCode = isSpraying && activeNozzlesList.length > 0 ? activeNozzlesList.join('+') : 'N0';
+        const durationMs = Math.round((result.spray_duration_sec || 0) * 1000);
+        const espPacket = isSpraying
+          ? `$SPRAY,${activeNozzleCode},PWM85,${result.tank_id || 'TANK_A'},${durationMs}ms*CS`
+          : '$STANDBY,N0,PWM0,NONE,0ms*CS';
+
+        const handleCopyPacket = () => {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText(espPacket).catch(() => {});
+          }
+          setCopiedPacket(true);
+          setTimeout(() => setCopiedPacket(false), 1800);
+        };
+
+        return (
+          <div className="bg-slate-900/60 border border-slate-700 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">🤖</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-white">
+                  Live ESP32 Rover &amp; Solenoid Telemetry
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-emerald-400">
+                  Saved vs Blanket (75 mL/scan): {totalSavedMl.toFixed(1)} mL
+                </span>
+                {onResetTanks && (
+                  <button
+                    type="button"
+                    onClick={onResetTanks}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-300 transition"
+                  >
+                    Refill Tanks (100%)
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Dual-Tank 5000 mL Level Gauges */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                {
+                  id: 'TANK_A',
+                  title: 'Tank A (Fungicide)',
+                  vol: tankLevels.TANK_A ?? 4400,
+                  activeColor: 'border-cyan-500/70 bg-cyan-950/30 text-cyan-200',
+                  barColor: 'bg-cyan-500',
+                },
+                {
+                  id: 'TANK_B',
+                  title: 'Tank B (Insecticide)',
+                  vol: tankLevels.TANK_B ?? 4700,
+                  activeColor: 'border-amber-500/70 bg-amber-950/30 text-amber-200',
+                  barColor: 'bg-amber-500',
+                },
+              ].map((tank) => {
+                const isActive = result.tank_id === tank.id && isSpraying;
+                const pct = Math.max(0, Math.min(100, (tank.vol / 5000) * 100));
+                return (
+                  <div
+                    key={tank.id}
+                    className={`rounded-lg p-3 border transition ${
+                      isActive ? tank.activeColor : 'bg-slate-800/60 border-slate-700/50 text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>{tank.title}</span>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        isActive ? 'bg-white/15 text-white' : 'bg-slate-700 text-slate-400'
+                      }`}>
+                        {isActive ? 'ACTIVE' : 'STANDBY'}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-400">
+                      <span>Remaining: {tank.vol.toFixed(0)} / 5000 mL</span>
+                      <span>{pct.toFixed(0)}%</span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-1">
+                      <div className={`h-full ${tank.barColor}`} style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Hardware Metrics Strip */}
+            <div className="grid grid-cols-3 gap-3 text-xs">
+              <div className="bg-slate-800/70 border border-slate-700/50 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-400 uppercase block">Battery</span>
+                <span className="font-mono font-bold text-emerald-400">12.4 V LiFePO4</span>
+              </div>
+              <div className="bg-slate-800/70 border border-slate-700/50 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-400 uppercase block">Diaphragm Pump Flow</span>
+                <span className={`font-mono font-bold ${isSpraying ? 'text-cyan-400' : 'text-slate-400'}`}>
+                  {isSpraying ? '0.45 L/min' : '0.00 L/min'}
+                </span>
+              </div>
+              <div className="bg-slate-800/70 border border-slate-700/50 rounded-lg p-2.5">
+                <span className="text-[10px] text-slate-400 uppercase block">Solenoid PWM Duty</span>
+                <span className={`font-mono font-bold ${isSpraying ? 'text-rose-400' : 'text-slate-400'}`}>
+                  {isSpraying ? '85% Active' : '0% Closed'}
+                </span>
+              </div>
+            </div>
+
+            {/* Live ESP32 Serial/MQTT Frame */}
+            <div className="bg-black/75 border border-slate-700/70 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5 min-w-0">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider block">
+                  Live ESP32 Serial / MQTT Frame
+                </span>
+                <code className="text-xs font-mono text-emerald-400 break-all block">
+                  {espPacket}
+                </code>
+              </div>
               <button
                 type="button"
-                onClick={onResetTanks}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-slate-300 transition"
+                onClick={handleCopyPacket}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-medium text-slate-200 transition shrink-0"
               >
-                Refill Tanks
+                {copiedPacket ? '✓ Copied!' : '📋 Copy Packet'}
               </button>
-            )}
+            </div>
           </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {[
-            {
-              id: 'TANK_A',
-              title: 'Tank A: Fungicide / Bactericide',
-              vol: tankLevels.TANK_A ?? 1000,
-              activeColor: 'border-cyan-500/70 bg-cyan-950/30 text-cyan-200',
-              barColor: 'bg-cyan-500',
-            },
-            {
-              id: 'TANK_B',
-              title: 'Tank B: Insecticide / Vector Control',
-              vol: tankLevels.TANK_B ?? 1000,
-              activeColor: 'border-amber-500/70 bg-amber-950/30 text-amber-200',
-              barColor: 'bg-amber-500',
-            },
-          ].map((tank) => {
-            const isActive = result.tank_id === tank.id && isSpraying;
-            const pct = Math.max(0, Math.min(100, (tank.vol / 1000) * 100));
-            return (
-              <div
-                key={tank.id}
-                className={`rounded-lg p-3 border transition ${
-                  isActive ? tank.activeColor : 'bg-slate-800/60 border-slate-700/50 text-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span>{tank.title}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    isActive ? 'bg-white/15 text-white' : 'bg-slate-700 text-slate-400'
-                  }`}>
-                    {isActive ? 'ACTIVE' : 'STANDBY'}
-                  </span>
-                </div>
-                <div className="mt-2 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                  <span>Remaining: {tank.vol.toFixed(1)} / 1000 mL</span>
-                  <span>{pct.toFixed(0)}%</span>
-                </div>
-                <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-1">
-                  <div className={`h-full ${tank.barColor}`} style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Visual Diagnostic Viewers */}
       <div className="space-y-3">
@@ -518,6 +583,147 @@ export default function ScanResultPanel({
           )}
         </div>
       </div>
+
+      {/* Economic Cost Savings (₹) & Farmer Prescription Slip (Bottom of Scan Result) */}
+      {(() => {
+        const isInsecticide = result.tank_id === 'TANK_B';
+        const blanketCostInr = isInsecticide ? 1600 : 1450;
+        const zones = nozzleGrid?.zones || {};
+        const activeCount = [zones.left, zones.center, zones.right].filter(Boolean).length || 1;
+        const areaPct = Number(result.affected_area_pct || 0);
+
+        const targetedCostInr = !isSpraying
+          ? 0
+          : Math.round(
+              Math.min(480, Math.max(220, 220 + (areaPct / 100) * 260 * (0.5 + 0.5 * (activeCount / 3))))
+            );
+        const moneySavedInr = Math.max(0, blanketCostInr - targetedCostInr);
+        const savingsPct = Math.round((moneySavedInr / blanketCostInr) * 100);
+
+        const blanketChemAcreMl = 1500;
+        const targetedChemAcreMl = !isSpraying
+          ? 0
+          : Math.round(blanketChemAcreMl * (targetedCostInr / blanketCostInr));
+        const chemSavedAcreMl = blanketChemAcreMl - targetedChemAcreMl;
+
+        const handlePrintPrescription = () => {
+          const cropEn = result.crop_label || result.crop || 'Crop';
+          const cropMr =
+            result.crop === 'sorghum' ? 'ज्वारी (Sorghum)' : result.crop === 'cotton' ? 'कापूस (Cotton)' : cropEn;
+          const diseaseEn = result.disease_label || result.disease || 'Unknown';
+          const chemicalEn = result.treatment?.chemical || 'No chemical spray required';
+          const actionEn = result.treatment?.action_note || 'Continue routine field scouting.';
+          const tankText =
+            result.tank_id === 'TANK_B'
+              ? 'Tank B (Insecticide / कीटकनाशक)'
+              : result.tank_id === 'TANK_A'
+              ? 'Tank A (Fungicide / बुरशीनाशक)'
+              : 'None (फवारणी बंद)';
+
+          const win = window.open('', '_blank', 'width=760,height=840');
+          if (!win) return;
+          win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>SprayBot Farmer Prescription Slip</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 28px; color: #0f172a; max-width: 700px; margin: auto; }
+    .header { border-bottom: 2px solid #16a34a; padding-bottom: 12px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; }
+    .brand { font-size: 22px; font-weight: bold; color: #15803d; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+    .label { font-size: 11px; text-transform: uppercase; color: #475569; margin-bottom: 4px; }
+    .val { font-size: 14px; font-weight: bold; }
+    .box { border: 1px solid #16a34a; border-radius: 8px; padding: 12px 14px; background: #f0fdf4; margin-bottom: 14px; }
+    .footer { font-size: 11px; color: #64748b; border-top: 1px dashed #cbd5e1; padding-top: 10px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">🌱 SprayBot Precision Agriculture</div>
+      <div style="font-size:12px;color:#475569;">शेतकरी औषध शिफारस पत्रक / Farmer Prescription Slip</div>
+    </div>
+    <div style="font-size:11px;color:#475569;">${new Date().toLocaleString()}</div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="label">पीक / Crop</div><div class="val">${cropMr}</div></div>
+    <div class="card"><div class="label">रोग / Disease</div><div class="val">${diseaseEn}</div></div>
+    <div class="card"><div class="label">बाधित भाग / Infected Area</div><div class="val">${areaPct}% (${result.severity})</div></div>
+    <div class="card"><div class="label">टँक निवड / Tank</div><div class="val">${tankText}</div></div>
+    <div class="card"><div class="label">खर्च / Targeted Cost</div><div class="val">₹${targetedCostInr} / acre</div></div>
+    <div class="card"><div class="label">बचत / Money Saved</div><div class="val" style="color:#15803d;">₹${moneySavedInr} / acre (${savingsPct}%)</div></div>
+  </div>
+
+  <div class="box">
+    <div class="label">शिफारस केलेले औषध व प्रमाण / Active Chemical &amp; Dosage per Liter</div>
+    <div class="val" style="margin-bottom:8px;">${chemicalEn}</div>
+    <div class="label">शेतकऱ्यांसाठी सूचना / Farmer Action Guidance</div>
+    <div style="font-size:13px;line-height:1.5;">${actionEn}</div>
+  </div>
+
+  <div class="footer">
+    Generated by SprayBot Cloud ResNet-50 AI &amp; ESP32 Targeted Micro-Dosing System.
+  </div>
+  <script>window.onload = () => { window.print(); };</script>
+</body>
+</html>`);
+          win.document.close();
+        };
+
+        return (
+          <div className="bg-emerald-950/20 border border-emerald-700/50 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
+                  <span>💰</span>
+                  <span>Economic Cost Savings (₹) &amp; Farmer Prescription</span>
+                </h4>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Per-acre comparison: Traditional Blanket Spraying vs. SprayBot Targeted Micro-Dosing
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handlePrintPrescription}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow transition flex items-center gap-1.5"
+              >
+                <span>🖨️</span>
+                <span>Print / Save Farmer Prescription (Marathi + English)</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="bg-slate-900/60 border border-slate-700/60 rounded-lg p-3">
+                <span className="text-[11px] text-slate-400 block">Blanket Spray Cost</span>
+                <span className="text-base font-bold text-slate-200 mt-1 block">
+                  ₹{blanketCostInr.toLocaleString('en-IN')} / acre
+                </span>
+              </div>
+              <div className="bg-slate-900/60 border border-slate-700/60 rounded-lg p-3">
+                <span className="text-[11px] text-slate-400 block">SprayBot Targeted Cost</span>
+                <span className="text-base font-bold text-cyan-400 mt-1 block">
+                  ₹{targetedCostInr.toLocaleString('en-IN')} / acre
+                </span>
+              </div>
+              <div className="bg-slate-900/60 border border-emerald-600/40 rounded-lg p-3">
+                <span className="text-[11px] text-emerald-300 block">Total Money Saved</span>
+                <span className="text-base font-bold text-emerald-400 mt-1 block">
+                  ₹{moneySavedInr.toLocaleString('en-IN')} ({savingsPct}%)
+                </span>
+              </div>
+              <div className="bg-slate-900/60 border border-emerald-600/40 rounded-lg p-3">
+                <span className="text-[11px] text-emerald-300 block">Chemical Saved / Acre</span>
+                <span className="text-base font-bold text-emerald-400 mt-1 block">
+                  {chemSavedAcreMl.toLocaleString('en-IN')} mL
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
