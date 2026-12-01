@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
-import { API_BASE } from '../api.js';
+import { API_BASE, apiFetch } from '../api.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -215,24 +215,17 @@ export default function ScanPage() {
       const headers = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const postAnalyze = () =>
-        fetch(`${API_BASE}/api/analyze`, {
+      const data = await apiFetch(
+        '/api/analyze',
+        {
           method: 'POST',
           headers,
           body: formData,
-        });
-
-      let res;
-      try {
-        res = await postAnalyze();
-      } catch (networkErr) {
-        // Cold-start / transient network failure: wake up and retry once after 3s
-        setLoadingText('Waking up cloud AI server...');
-        await new Promise((r) => setTimeout(r, 3000));
-        res = await postAnalyze();
-      }
-
-      const data = await res.json();
+        },
+        {
+          onWakeup: () => setLoadingText('Waking up cloud AI server...'),
+        }
+      );
       setResult(data);
 
       // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger

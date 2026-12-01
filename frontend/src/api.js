@@ -1,28 +1,44 @@
 /**
  * Shared API client for SprayBot frontend.
  * Always targets VITE_API_URL (or Render production API) with safe text-first JSON
- * parsing and a 1-time cold-start retry.
+ * parsing and 3-attempt exponential backoff for Render free-tier cold starts.
  */
 
 export const API_BASE =
   import.meta.env.VITE_API_URL || 'https://spraybot-api-ussf.onrender.com';
 
+const RETRY_DELAYS_MS = [5000, 12000, 20000];
+
 export async function apiFetch(path, options = {}, { onWakeup } = {}) {
   const url = `${API_BASE}${path}`;
-  const doFetch = () => fetch(url, options);
-
   let res;
-  try {
-    res = await doFetch();
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      if (onWakeup) onWakeup();
-      await new Promise((r) => setTimeout(r, 3000));
-      res = await doFetch();
+  let lastError;
+
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      res = await fetch(url, options);
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        if (attempt < RETRY_DELAYS_MS.length) {
+          if (onWakeup) onWakeup(attempt + 1, RETRY_DELAYS_MS[attempt]);
+          await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+          continue;
+        }
+      }
+      lastError = null;
+      break;
+    } catch (networkErr) {
+      lastError = networkErr;
+      if (attempt < RETRY_DELAYS_MS.length) {
+        if (onWakeup) onWakeup(attempt + 1, RETRY_DELAYS_MS[attempt]);
+        await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+        continue;
+      }
+      throw networkErr;
     }
-  } catch (networkErr) {
-    if (onWakeup) onWakeup();
-    await new Promise((r) => setTimeout(r, 3000));
-    res = await doFetch();
+  }
+
+  if (!res && lastError) {
+    throw lastError;
   }
 
   const raw = await res.text();
