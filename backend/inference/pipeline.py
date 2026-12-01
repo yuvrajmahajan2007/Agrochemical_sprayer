@@ -59,6 +59,11 @@ class SprayBotPipeline:
                 "spray_decision": "OFF",
                 "spray_duration_sec": 0.0,
                 "spray_volume_ml": 0.0,
+                "nozzle_grid": {
+                    "mask": "000",
+                    "zones": {"left": False, "center": False, "right": False},
+                    "densities_pct": {"left": 0.0, "center": 0.0, "right": 0.0},
+                },
                 "treatment": _FALLBACK_ADVISORY,
                 "overlay_b64": self._encode_image_b64(image_bgr),
                 "plant_mask_b64": self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
@@ -143,6 +148,41 @@ class SprayBotPipeline:
         else:
             treatment = TREATMENT_ADVISORIES.get(disease_name, _FALLBACK_ADVISORY)
 
+        # Compute 3-nozzle horizontal spatial grid (Left | Center | Right)
+        cols = lesion_mask.shape[1]
+        c1, c2 = cols // 3, (2 * cols) // 3
+        col_bounds = [(0, c1), (c1, c2), (c2, cols)]
+        densities = []
+        zone_lesion_counts = []
+        for s, e in col_bounds:
+            z_plant = int(np.count_nonzero(plant_mask[:, s:e]))
+            z_lesion = int(np.count_nonzero(lesion_mask[:, s:e]))
+            denom = z_plant if z_plant > 0 else max(1, lesion_mask[:, s:e].size)
+            densities.append(round((z_lesion / float(denom)) * 100.0, 1))
+            zone_lesion_counts.append(z_lesion)
+
+        if calc["spray_decision"] == "ON":
+            bits = [1 if d > 5.0 else 0 for d in densities]
+            if sum(bits) == 0:
+                best_idx = int(np.argmax(zone_lesion_counts)) if max(zone_lesion_counts) > 0 else 1
+                bits[best_idx] = 1
+        else:
+            bits = [0, 0, 0]
+
+        nozzle_grid = {
+            "mask": "".join(str(b) for b in bits),
+            "zones": {
+                "left": bool(bits[0]),
+                "center": bool(bits[1]),
+                "right": bool(bits[2]),
+            },
+            "densities_pct": {
+                "left": densities[0],
+                "center": densities[1],
+                "right": densities[2],
+            },
+        }
+
         overlay_b64 = self._encode_image_b64(overlay_bgr)
         plant_mask_b64 = self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
         del heatmap_masked, lesion_mask, overlay_bgr, plant_mask
@@ -166,6 +206,7 @@ class SprayBotPipeline:
             "spray_duration_sec": calc["spray_duration_sec"],
             "spray_volume_ml": calc["spray_volume_ml"],
             "pump_flow_rate_ml_s": calc["pump_flow_rate_ml_s"],
+            "nozzle_grid": nozzle_grid,
             "treatment": treatment,
             "overlay_b64": overlay_b64,
             "plant_mask_b64": plant_mask_b64

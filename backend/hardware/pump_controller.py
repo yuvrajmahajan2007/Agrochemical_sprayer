@@ -78,19 +78,19 @@ class PumpController:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
-    def spray(self, duration_sec: float) -> Dict[str, Any]:
-        """Trigger a spray cycle and return telemetry dict.
+    def spray(self, duration_sec: float, nozzle_mask: str = "111") -> Dict[str, Any]:
+        """Trigger a 3-nozzle grid spray cycle and return telemetry dict.
 
-        Returns a dict with keys: mode, command, duration_sec, flow_rate_ml_s,
-        dispensed_ml, serial_log.
+        Returns a dict with keys: mode, command, nozzle_mask, duration_sec,
+        flow_rate_ml_s, dispensed_ml, serial_log.
         """
-        if duration_sec <= 0:
-            return self._build_telemetry("OFF", 0.0, ["[TX] OFF", "[RX] ACK:OFF"])
+        if duration_sec <= 0 or nozzle_mask == "000":
+            return self._build_telemetry("OFF", 0.0, ["[TX] OFF", "[RX] ACK:OFF"], nozzle_mask="000")
 
-        command = f"SPRAY:{duration_sec:.1f}"
+        command = f"SPRAY_GRID:{nozzle_mask}:{duration_sec:.1f}"
         if self.mode == "HARDWARE" and self._serial is not None:
-            return self._spray_hardware(command, duration_sec)
-        return self._spray_virtual(command, duration_sec)
+            return self._spray_hardware(command, duration_sec, nozzle_mask)
+        return self._spray_virtual(command, duration_sec, nozzle_mask)
 
     def off(self) -> Dict[str, Any]:
         """Send an explicit OFF / standby command."""
@@ -99,15 +99,15 @@ class PumpController:
                 self._serial.write(b"OFF\n")
                 self._serial.flush()
                 rx = self._serial.readline().decode(errors="replace").strip()
-                return self._build_telemetry("OFF", 0.0, ["[TX] OFF", f"[RX] {rx or 'ACK:OFF'}"])
+                return self._build_telemetry("OFF", 0.0, ["[TX] OFF", f"[RX] {rx or 'ACK:OFF'}"], nozzle_mask="000")
             except Exception as exc:
                 logger.warning(f"Serial OFF failed: {exc}")
-        return self._build_telemetry("OFF", 0.0, ["[TX] OFF", "[RX] ACK:OFF"])
+        return self._build_telemetry("OFF", 0.0, ["[TX] OFF", "[RX] ACK:OFF"], nozzle_mask="000")
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-    def _spray_hardware(self, command: str, duration_sec: float) -> Dict[str, Any]:
+    def _spray_hardware(self, command: str, duration_sec: float, nozzle_mask: str = "111") -> Dict[str, Any]:
         """Send real serial command and collect acknowledgement."""
         log: List[str] = []
         try:
@@ -117,7 +117,7 @@ class PumpController:
 
             # Read PUMP_ON ack
             ack_on = self._serial.readline().decode(errors="replace").strip()
-            log.append(f"[RX] {ack_on or 'PUMP_ON:' + f'{duration_sec:.1f}'}")
+            log.append(f"[RX] {ack_on or f'PUMP_ON:{nozzle_mask}:{duration_sec:.1f}'}")
 
             # Wait for spray duration
             time.sleep(duration_sec)
@@ -128,24 +128,25 @@ class PumpController:
         except Exception as exc:
             log.append(f"[ERR] {exc}")
 
-        return self._build_telemetry(command, duration_sec, log)
+        return self._build_telemetry(command, duration_sec, log, nozzle_mask=nozzle_mask)
 
-    def _spray_virtual(self, command: str, duration_sec: float) -> Dict[str, Any]:
+    def _spray_virtual(self, command: str, duration_sec: float, nozzle_mask: str = "111") -> Dict[str, Any]:
         """Return simulated telemetry without any hardware."""
         log = [
             f"[TX] {command}",
-            f"[RX] PUMP_ON:{duration_sec:.1f}",
+            f"[RX] PUMP_ON:{nozzle_mask}:{duration_sec:.1f}",
             "[RX] PUMP_OFF",
         ]
-        return self._build_telemetry(command, duration_sec, log)
+        return self._build_telemetry(command, duration_sec, log, nozzle_mask=nozzle_mask)
 
     def _build_telemetry(
-        self, command: str, duration_sec: float, serial_log: List[str]
+        self, command: str, duration_sec: float, serial_log: List[str], nozzle_mask: str = "111"
     ) -> Dict[str, Any]:
         dispensed_ml = round(self.flow_rate_ml_s * duration_sec, 2)
         return {
             "mode": self.mode,
             "command": command,
+            "nozzle_mask": nozzle_mask,
             "duration_sec": round(duration_sec, 1),
             "flow_rate_ml_s": self.flow_rate_ml_s,
             "dispensed_ml": dispensed_ml,

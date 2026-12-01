@@ -17,6 +17,7 @@ from backend.auth.routes import auth_bp
 from backend.database.models import get_db_connection
 from backend.inference.pipeline import SprayBotPipeline
 from backend.hardware.pump_controller import PumpController
+from backend.advisory.weather_guard import check_weather_safety
 
 # Initialize Flask Application
 app = Flask(__name__)
@@ -168,10 +169,36 @@ def analyze_image():
     del file_bytes, np_arr, image_bgr
     gc.collect()
 
-    # Trigger virtual/physical pump and attach hardware telemetry
+    # Check live weather safety (drift & rain wash-off lockout)
+    raw_lat = request.form.get("lat")
+    raw_lon = request.form.get("lon")
+    try:
+        lat = float(raw_lat) if raw_lat not in (None, "") else None
+        lon = float(raw_lon) if raw_lon not in (None, "") else None
+    except (TypeError, ValueError):
+        lat, lon = None, None
+
+    weather = check_weather_safety(lat=lat, lon=lon)
+    result["weather"] = weather
+    result["weather_lockout"] = bool(weather.get("weather_lockout", False))
+
+    if result["weather_lockout"] and result.get("spray_decision") == "ON":
+        result["spray_decision"] = "OFF"
+        result["spray_volume_ml"] = 0.0
+        result["spray_duration_sec"] = 0.0
+        result["nozzle_grid"] = {
+            "mask": "000",
+            "zones": {"left": False, "center": False, "right": False},
+            "densities_pct": result.get("nozzle_grid", {}).get(
+                "densities_pct", {"left": 0.0, "center": 0.0, "right": 0.0}
+            ),
+        }
+
+    # Trigger virtual/physical 3-nozzle pump and attach hardware telemetry
     spray_decision = result.get("spray_decision", "OFF")
+    nozzle_mask = result.get("nozzle_grid", {}).get("mask", "111")
     if spray_decision == "ON":
-        hw_telemetry = pump.spray(result.get("spray_duration_sec", 0.0))
+        hw_telemetry = pump.spray(result.get("spray_duration_sec", 0.0), nozzle_mask=nozzle_mask)
     else:
         hw_telemetry = pump.off()
     result["hardware"] = hw_telemetry

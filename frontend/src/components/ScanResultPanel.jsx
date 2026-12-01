@@ -55,19 +55,68 @@ export default function ScanResultPanel({ result }) {
   const isRejected = result.status === 'REJECTED_NO_PLANT';
   const isUncertain = result.status === 'UNCERTAIN_LOW_CONFIDENCE';
   const hw = result.hardware;
+  const weather = result.weather;
+  const nozzleGrid = result.nozzle_grid;
+
+  const speakMarathiAdvisory = () => {
+    if (typeof window === 'undefined' || !window.speechSynthesis) {
+      alert('Speech synthesis is not supported in this browser.');
+      return;
+    }
+    window.speechSynthesis.cancel();
+
+    const cropMr =
+      result.crop === 'sorghum' ? 'ज्वारी' : result.crop === 'cotton' ? 'कापूस' : (result.crop_label || result.crop);
+    const diseaseText = result.disease_label || result.disease || 'अज्ञात';
+    const severityMap = {
+      HEALTHY: 'निरोगी',
+      LOW: 'सौम्य',
+      MEDIUM: 'मध्यम',
+      HIGH: 'तीव्र',
+    };
+    const severityMr = severityMap[result.severity] || result.severity;
+
+    let actionMr;
+    if (result.weather_lockout) {
+      actionMr = 'वाऱ्याचा वेग किंवा पावसाची शक्यता जास्त असल्यामुळे फवारणी तात्पुरती बंद ठेवली आहे.';
+    } else if (isSpraying) {
+      actionMr = `फवारणी चालू आहे. एकूण ${result.spray_volume_ml} मिली औषध फवारले जात आहे.`;
+    } else {
+      actionMr = 'पीक निरोगी आहे, फवारणीची आवश्यकता नाही.';
+    }
+
+    const sentence = `पीक: ${cropMr}. निदान: ${diseaseText}. तीव्रता: ${severityMr}. ${actionMr}`;
+    const utterance = new SpeechSynthesisUtterance(sentence);
+    const voices = window.speechSynthesis.getVoices();
+    const mrVoice = voices.find((v) => v.lang.startsWith('mr')) || voices.find((v) => v.lang.startsWith('hi'));
+    if (mrVoice) utterance.voice = mrVoice;
+    utterance.lang = mrVoice ? mrVoice.lang : 'mr-IN';
+    utterance.rate = 0.95;
+    window.speechSynthesis.speak(utterance);
+  };
 
   return (
     <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-6">
-      <div className="flex items-center justify-between border-b border-slate-700 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 pb-4">
         <div>
           <h3 className="text-lg font-bold text-white">{t('results.heading')}</h3>
           <p className="text-xs text-slate-400 mt-0.5">{result.message}</p>
         </div>
-        <span className={`px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
-          isSpraying ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-green-500/20 text-green-400 border border-green-500/30'
-        }`}>
-          {isSpraying ? t('results.spray_on') : t('results.spray_off')}
-        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={speakMarathiAdvisory}
+            className="px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 transition flex items-center gap-1.5"
+          >
+            <span>🔊</span>
+            <span>मराठी आवाज</span>
+          </button>
+          <span className={`px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
+            isSpraying ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-green-500/20 text-green-400 border border-green-500/30'
+          }`}>
+            {isSpraying ? t('results.spray_on') : t('results.spray_off')}
+          </span>
+        </div>
       </div>
 
       {isRejected && (
@@ -279,6 +328,79 @@ export default function ScanResultPanel({ result }) {
               </div>
             </div>
           )}
+
+          {/* 3-Nozzle Boom Visualizer */}
+          {nozzleGrid && (
+            <div className="pt-2 border-t border-slate-700/60 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold uppercase tracking-wider text-slate-300">
+                  3-Nozzle Spatial Boom ({nozzleGrid.mask})
+                </span>
+                <span className="font-mono text-[11px] text-cyan-400">
+                  {hw.command}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { key: 'left', label: 'Left Nozzle' },
+                  { key: 'center', label: 'Center Nozzle' },
+                  { key: 'right', label: 'Right Nozzle' },
+                ].map(({ key, label }) => {
+                  const active = nozzleGrid.zones?.[key];
+                  const density = nozzleGrid.densities_pct?.[key] ?? 0;
+                  return (
+                    <div
+                      key={key}
+                      className={`rounded-lg p-2.5 border text-center transition ${
+                        active
+                          ? 'bg-rose-950/40 border-rose-500/60 text-rose-200 shadow-sm shadow-rose-500/20'
+                          : 'bg-slate-800/70 border-slate-700/50 text-slate-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-center gap-1.5 text-xs font-semibold">
+                        <span className={`w-2 h-2 rounded-full ${active ? 'bg-rose-400 animate-ping' : 'bg-slate-600'}`} />
+                        <span>{label}</span>
+                      </div>
+                      <span className="text-[10px] block mt-1">
+                        {active ? 'SPRAY ON' : 'CLOSED'} · {density}%
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Weather & Drift Safety Badge */}
+      {weather && (
+        <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          weather.weather_lockout
+            ? 'bg-amber-950/30 border-amber-600/50 text-amber-200'
+            : 'bg-emerald-950/20 border-emerald-700/40 text-emerald-200'
+        }`}>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span>{weather.weather_lockout ? '🌬️' : '🌤️'}</span>
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Weather &amp; Drift Safety
+              </span>
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                weather.weather_lockout
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+              }`}>
+                {weather.weather_lockout ? 'WEATHER LOCKOUT' : 'CLEAR TO SPRAY'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-300">{weather.reason}</p>
+          </div>
+          <div className="flex items-center gap-4 text-xs font-mono shrink-0">
+            <span>💨 {weather.wind_speed_kmh} km/h</span>
+            <span>🌧️ {weather.rain_prob_pct}%</span>
+            {weather.humidity_pct !== null && <span>💧 {weather.humidity_pct}%</span>}
+          </div>
         </div>
       )}
 

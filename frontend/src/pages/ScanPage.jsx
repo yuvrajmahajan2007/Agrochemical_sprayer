@@ -3,7 +3,7 @@ import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 
 export default function ScanPage() {
-  const { t } = useI18n();
+  const { t, lang, setLang } = useI18n();
   const [inputMode, setInputMode] = useState('upload'); // 'upload' | 'camera'
   const [facingMode, setFacingMode] = useState('environment'); // 'environment' | 'user'
   const [cameraError, setCameraError] = useState(null);
@@ -14,12 +14,25 @@ export default function ScanPage() {
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
+  const [coords, setCoords] = useState(null);
 
   const API_BASE = import.meta.env.VITE_API_URL || '';
 
-  // Wake Render backend early on page mount
+  // Wake Render backend early and capture optional GPS coordinates silently
   useEffect(() => {
     fetch(`${API_BASE}/api/health`).catch(() => {});
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setCoords({
+            lat: pos.coords.latitude.toFixed(4),
+            lon: pos.coords.longitude.toFixed(4),
+          });
+        },
+        () => {},
+        { timeout: 4000, maximumAge: 300000 }
+      );
+    }
   }, [API_BASE]);
 
   const fileInputRef = useRef(null);
@@ -168,6 +181,10 @@ export default function ScanPage() {
       const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
       const formData = new FormData();
       formData.append('file', compressedFile);
+      if (coords) {
+        formData.append('lat', coords.lat);
+        formData.append('lon', coords.lon);
+      }
 
       const token = localStorage.getItem('spraybot_token');
       const headers = {};
@@ -266,9 +283,19 @@ export default function ScanPage() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="text-2xl font-bold text-white">{t('scan.title')}</h2>
-        <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-white">{t('scan.title')}</h2>
+          <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setLang(lang === 'mr' ? 'en' : 'mr')}
+          className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-200 transition flex items-center gap-2"
+        >
+          <span>🌐</span>
+          <span>{lang === 'mr' ? 'Switch to English' : 'मराठी भाषा (Marathi)'}</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
