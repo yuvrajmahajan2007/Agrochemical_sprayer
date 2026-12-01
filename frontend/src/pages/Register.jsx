@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { registerLocal } from '../offline/localStore.js';
+import { registerHybrid } from '../offline/localStore.js';
 
 export default function Register({ onRegisterSuccess, switchToLogin }) {
   const { t } = useI18n();
@@ -17,7 +17,7 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
     setLoading(true);
 
     try {
-      const data = registerLocal({ username, email, full_name: fullName, password });
+      const data = await registerHybrid({ username, email, full_name: fullName, password });
       localStorage.setItem('spraybot_token', data.token);
       localStorage.setItem('spraybot_user', JSON.stringify(data.user));
       onRegisterSuccess(data.user);

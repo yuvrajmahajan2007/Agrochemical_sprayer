@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { loginLocal } from '../offline/localStore.js';
+import { loginHybrid, loginLocal } from '../offline/localStore.js';
 
 export default function Login({ onLoginSuccess, switchToRegister }) {
   const { t } = useI18n();
@@ -9,21 +9,31 @@ export default function Login({ onLoginSuccess, switchToRegister }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const completeLogin = (data) => {
+    localStorage.setItem('spraybot_token', data.token);
+    localStorage.setItem('spraybot_user', JSON.stringify(data.user));
+    onLoginSuccess(data.user);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
     try {
-      const data = loginLocal({ username, password });
-      localStorage.setItem('spraybot_token', data.token);
-      localStorage.setItem('spraybot_user', JSON.stringify(data.user));
-      onLoginSuccess(data.user);
+      const data = await loginHybrid({ username, password });
+      completeLogin(data);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleDemoLogin = () => {
+    setError('');
+    const data = loginLocal({ username: 'yuvraj', password: 'spraybot123' });
+    completeLogin(data);
   };
 
   return (
@@ -75,6 +85,17 @@ export default function Login({ onLoginSuccess, switchToRegister }) {
           {loading ? 'Authenticating...' : t('nav.login')}
         </button>
       </form>
+
+      <div className="mt-4 pt-4 border-t border-slate-700/70">
+        <button
+          type="button"
+          onClick={handleDemoLogin}
+          className="w-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold py-2.5 rounded-lg text-xs transition flex items-center justify-center gap-2"
+        >
+          <span>⚡</span>
+          <span>Quick Field Demo Login (Offline Ready)</span>
+        </button>
+      </div>
 
       <div className="text-center mt-6 text-xs text-slate-400">
         Don't have an account?{' '}
