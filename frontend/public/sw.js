@@ -1,5 +1,5 @@
-/* SprayBot Edge AI Service Worker v2 — Bulletproof Offline-First PWA Cache */
-const CACHE_NAME = 'spraybot-edge-v2';
+/* SprayBot Edge AI Service Worker v3 — Bulletproof Offline-First PWA Cache */
+const CACHE_NAME = 'spraybot-edge-v3';
 
 const PRECACHE_URLS = [
   '/',

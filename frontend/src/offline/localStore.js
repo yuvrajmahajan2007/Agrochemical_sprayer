@@ -118,9 +118,24 @@ async function fetchWithTimeout(url, options, timeoutMs = 4000) {
 }
 
 export async function registerHybrid({ username, email, full_name, password }) {
-  const cleanUser = (username || '').trim();
+  const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser || !password) throw new Error('Username and password are required.');
   if (password.length < 6) throw new Error('Password must be at least 6 characters long.');
+
+  // Always persist normalized user locally immediately so offline login never fails
+  const localUser = upsertLocalUser({
+    id: Date.now(),
+    username: cleanUser,
+    email: (email || '').trim(),
+    full_name: (full_name || '').trim() || cleanUser,
+    password,
+  });
+  const localPublic = {
+    id: localUser.id,
+    username: localUser.username,
+    email: localUser.email,
+    full_name: localUser.full_name,
+  };
 
   if (typeof navigator !== 'undefined' && navigator.onLine) {
     try {
@@ -129,68 +144,104 @@ export async function registerHybrid({ username, email, full_name, password }) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: cleanUser, email, full_name, password }),
+          body: JSON.stringify({
+            username: cleanUser,
+            email: (email || '').trim(),
+            full_name: (full_name || '').trim() || cleanUser,
+            password,
+          }),
         },
-        4000
+        6000
       );
       const raw = await res.text();
       const data = raw ? JSON.parse(raw) : {};
       if (res.ok && data.user) {
         upsertLocalUser({
           id: data.user.id,
-          username: data.user.username,
-          email: email || '',
+          username: cleanUser,
+          email: (email || '').trim(),
           full_name: data.user.full_name || full_name || cleanUser,
           password,
         });
-        return { user: data.user, token: data.token || data.access_token || `cloud-${data.user.id}` };
+        return {
+          user: data.user,
+          token: data.token || data.access_token || `cloud-${data.user.id}`,
+        };
       }
-      if (res.status === 400 || res.status === 409) {
-        throw new Error(data.error || 'Registration failed.');
-      }
-    } catch (err) {
-      if (err.message && (err.message.includes('already exists') || err.message.includes('at least 6'))) {
-        throw err;
-      }
-      // Network timeout / sleeping Render server: fall back seamlessly to local registration
+      // Do not block registration if Render is cold-starting/sleeping
+    } catch {
+      // Network timeout / sleeping Render server: succeed cleanly with local account
     }
   }
 
-  return registerLocal({ username: cleanUser, email, full_name, password });
+  return { user: localPublic, token: `offline-${localUser.id}` };
 }
 
 export async function loginHybrid({ username, password }) {
-  const cleanUser = (username || '').trim();
+  const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser || !password) throw new Error('Username and password are required.');
 
+  // 1. Check localStorage first (including seeded accounts) for instant zero-latency login
+  const users = ensureSeededUsers();
+  const localMatch = users.find(
+    (u) => u.username.toLowerCase() === cleanUser && u.password === password
+  );
+  if (localMatch) {
+    return {
+      user: {
+        id: localMatch.id,
+        username: localMatch.username,
+        email: localMatch.email,
+        full_name: localMatch.full_name,
+      },
+      token: `offline-${localMatch.id}`,
+    };
+  }
+
+  // 2. If not found locally and online, query backend with 1 retry on 502/503/504 cold start
   if (typeof navigator !== 'undefined' && navigator.onLine) {
-    try {
-      const res = await fetchWithTimeout(
+    const attemptLogin = () =>
+      fetchWithTimeout(
         `${API_BASE}/api/login`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password }),
         },
-        4000
+        8000
       );
+
+    try {
+      let res = await attemptLogin();
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        await new Promise((r) => setTimeout(r, 3000));
+        res = await attemptLogin();
+      }
       const raw = await res.text();
       const data = raw ? JSON.parse(raw) : {};
       if (res.ok && data.user) {
         upsertLocalUser({
           id: data.user.id,
-          username: data.user.username,
+          username: cleanUser,
           full_name: data.user.full_name || cleanUser,
           password,
         });
-        return { user: data.user, token: data.token || data.access_token || `cloud-${data.user.id}` };
+        return {
+          user: data.user,
+          token: data.token || data.access_token || `cloud-${data.user.id}`,
+        };
       }
-    } catch {
-      // Network timeout / sleeping Render server: fall back seamlessly to local login
+      if (res.status === 401) {
+        throw new Error(data.error || 'Invalid username or password.');
+      }
+    } catch (err) {
+      if (err.message && err.message.includes('Invalid username or password')) {
+        throw err;
+      }
     }
   }
 
-  return loginLocal({ username: cleanUser, password });
+  throw new Error('Invalid username or password.');
 }
 
 export function recordScanLocal(result) {
