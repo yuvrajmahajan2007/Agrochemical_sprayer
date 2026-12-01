@@ -1,29 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { apiFetch } from '../api.js';
+import { getHistoryLocal } from '../offline/localStore.js';
 
 export default function History() {
   const { t } = useI18n();
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [history, setHistory] = useState(() => getHistoryLocal());
 
   useEffect(() => {
-    fetchHistory();
+    setHistory(getHistoryLocal());
   }, []);
-
-  const fetchHistory = async () => {
-    try {
-      const token = localStorage.getItem('spraybot_token');
-      const data = await apiFetch('/api/history', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setHistory(data.history || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-6">

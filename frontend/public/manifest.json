@@ -1,0 +1,17 @@
+{
+  "name": "SprayBot Edge AI",
+  "short_name": "SprayBot",
+  "description": "100% Offline-First Precision Agricultural Disease Diagnosis & Actuator Simulator",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#16a34a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

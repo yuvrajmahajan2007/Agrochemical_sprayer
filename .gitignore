@@ -73,6 +73,7 @@ spraybot/models/*.h5
 *.pt
 *.onnx
 *.pkl
+!frontend/public/models/*.onnx
 
 # Preserve directory structure with .gitkeep
 !models/.gitkeep

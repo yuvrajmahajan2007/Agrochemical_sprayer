@@ -13,8 +13,8 @@ export default function Navbar({ user, onLogout, currentTab, setCurrentTab }) {
           </div>
           <div>
             <span className="text-xl font-bold tracking-tight text-white">{t('brand')}</span>
-            <span className="hidden sm:inline-block ml-2 text-xs text-green-400 font-medium px-2 py-0.5 rounded bg-green-500/10 border border-green-500/20">
-              v1.0 Autonomous
+            <span className="hidden sm:inline-block ml-2 text-xs text-emerald-300 font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30">
+              ⚡ 100% Offline Edge AI Active (Zero-Network Mode)
             </span>
           </div>
         </div>

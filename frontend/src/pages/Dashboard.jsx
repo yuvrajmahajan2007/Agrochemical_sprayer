@@ -1,29 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { apiFetch } from '../api.js';
+import { getAnalyticsLocal } from '../offline/localStore.js';
 
 export default function Dashboard({ user, onStartScan }) {
   const { t } = useI18n();
-  const [analytics, setAnalytics] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [analytics, setAnalytics] = useState(() => getAnalyticsLocal());
 
   useEffect(() => {
-    fetchAnalytics();
+    setAnalytics(getAnalyticsLocal());
   }, []);
-
-  const fetchAnalytics = async () => {
-    try {
-      const token = localStorage.getItem('spraybot_token');
-      const data = await apiFetch('/api/analytics', {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setAnalytics(data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-8">

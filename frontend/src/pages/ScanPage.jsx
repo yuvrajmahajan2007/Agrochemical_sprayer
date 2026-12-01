@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
-import { API_BASE, apiFetch } from '../api.js';
+import { runOfflineEdgePipeline } from '../offline/edgePipeline.js';
+import { recordScanLocal } from '../offline/localStore.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -16,6 +17,7 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
+  const [weatherMode, setWeatherMode] = useState('auto'); // 'auto' | 'safe' | 'high_wind' | 'rain'
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
 
@@ -43,9 +45,8 @@ export default function ScanPage() {
   const isMobileDevice =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  // Wake Render backend early and capture optional GPS coordinates silently
+  // Capture optional GPS coordinates silently (zero cloud wake-up calls needed)
   useEffect(() => {
-    fetch(`${API_BASE}/api/health`).catch(() => {});
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
@@ -58,7 +59,7 @@ export default function ScanPage() {
         { timeout: 4000, maximumAge: 300000 }
       );
     }
-  }, [API_BASE]);
+  }, []);
 
   const fileInputRef = useRef(null);
   const nativeCameraInputRef = useRef(null);
@@ -200,33 +201,16 @@ export default function ScanPage() {
     if (!fileToAnalyze) return;
 
     setLoading(true);
-    setLoadingText(null);
+    setLoadingText('Running On-Device Edge AI...');
 
     try {
-      const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
-      const formData = new FormData();
-      formData.append('file', compressedFile);
-      if (coords) {
-        formData.append('lat', coords.lat);
-        formData.append('lon', coords.lon);
-      }
-
-      const token = localStorage.getItem('spraybot_token');
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const data = await apiFetch(
-        '/api/analyze',
-        {
-          method: 'POST',
-          headers,
-          body: formData,
-        },
-        {
-          onWakeup: () => setLoadingText('Waking up cloud AI server...'),
-        }
-      );
+      const data = await runOfflineEdgePipeline(fileToAnalyze, {
+        weatherMode,
+        lat: coords?.lat ?? 18.677,
+        lon: coords?.lon ?? 73.893,
+      });
       setResult(data);
+      recordScanLocal(data);
 
       // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger
       if (data && data.status !== 'REJECTED_NO_PLANT') {
@@ -429,6 +413,24 @@ export default function ScanPage() {
                 <span>📷</span>
                 <span>Live Web Feed</span>
               </button>
+            </div>
+
+            {/* Offline Field Wind/Weather Selector */}
+            <div className="mb-4 bg-slate-900/70 border border-slate-700/70 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                <span>🌤️</span>
+                <span>Field Weather:</span>
+              </span>
+              <select
+                value={weatherMode}
+                onChange={(e) => setWeatherMode(e.target.value)}
+                className="bg-slate-800 border border-slate-600 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
+              >
+                <option value="auto">Auto (Live / Offline Safe)</option>
+                <option value="safe">Safe (&lt;12 km/h Wind)</option>
+                <option value="high_wind">High Wind (&gt;12 km/h Lockout)</option>
+                <option value="rain">Rain Risk (&ge;50% Lockout)</option>
+              </select>
             </div>
 
             {desktopCamNotice && inputMode === 'camera' && (
