@@ -15,6 +15,7 @@ export default function ScanPage() {
   const [result, setResult] = useState(null);
 
   const fileInputRef = useRef(null);
+  const nativeCameraInputRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
@@ -97,6 +98,19 @@ export default function ScanPage() {
       setImagePreview(URL.createObjectURL(file));
       setResult(null);
     }
+    e.target.value = '';
+  };
+
+  const handleNativeCameraCapture = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setInputMode('upload');
+      setSelectedFile(file);
+      setImagePreview(URL.createObjectURL(file));
+      setResult(null);
+      analyzeFile(file);
+    }
+    e.target.value = '';
   };
 
   const analyzeFile = async (fileToAnalyze) => {
@@ -201,12 +215,22 @@ export default function ScanPage() {
         {/* Upload & Input Column */}
         <div className="lg:col-span-5 space-y-4">
           <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6">
-            {/* Dual Input Mode Switcher */}
-            <div className="flex rounded-xl bg-slate-900 p-1 border border-slate-700 mb-4 text-xs font-semibold">
+            {/* Hidden Native Camera App Input */}
+            <input
+              type="file"
+              ref={nativeCameraInputRef}
+              onChange={handleNativeCameraCapture}
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+            />
+
+            {/* Triple Input Mode Switcher */}
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900 p-1 border border-slate-700 mb-4 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setInputMode('upload')}
-                className={`flex-1 py-2 px-3 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                className={`py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 ${
                   inputMode === 'upload'
                     ? 'bg-green-600 text-white shadow'
                     : 'text-slate-400 hover:text-white'
@@ -217,15 +241,23 @@ export default function ScanPage() {
               </button>
               <button
                 type="button"
+                onClick={() => nativeCameraInputRef.current?.click()}
+                className="py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                <span>📲</span>
+                <span>Open Camera App</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setInputMode('camera')}
-                className={`flex-1 py-2 px-3 rounded-lg transition flex items-center justify-center gap-1.5 ${
+                className={`py-2 px-2 rounded-lg transition flex items-center justify-center gap-1 ${
                   inputMode === 'camera'
                     ? 'bg-green-600 text-white shadow'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <span>📷</span>
-                <span>Use Camera</span>
+                <span>Live Web Feed</span>
               </button>
             </div>
 
