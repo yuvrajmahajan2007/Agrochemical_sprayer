@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { registerHybrid } from '../offline/localStore.js';
+import { apiFetch } from '../api.js';
 
 export default function Register({ onRegisterSuccess, switchToLogin }) {
   const { t } = useI18n();
@@ -9,29 +9,39 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [syncStatus, setSyncStatus] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setSyncStatus('');
+    setStatusMsg('');
     setLoading(true);
 
     try {
-      const data = await registerHybrid({ username, email, full_name: fullName, password });
-      localStorage.setItem('spraybot_token', data.token);
-      localStorage.setItem('spraybot_user', JSON.stringify(data.user));
-      setSyncStatus(
-        data.cloudSynced
-          ? 'Account registered & synced across all browsers!'
-          : 'Saved locally (offline mode)'
+      const data = await apiFetch(
+        '/api/register',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: username.trim().toLowerCase(),
+            email: email.trim(),
+            full_name: fullName.trim(),
+            password,
+          }),
+        },
+        { onWakeup: () => setStatusMsg('Waking up cloud server...') }
       );
-      setTimeout(() => onRegisterSuccess(data.user), 800);
+
+      localStorage.setItem('spraybot_token', data.token || data.access_token || '');
+      localStorage.setItem('spraybot_user', JSON.stringify(data.user));
+      onRegisterSuccess(data.user);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+      setStatusMsg('');
     }
   };
 
@@ -48,9 +58,9 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
         </div>
       )}
 
-      {syncStatus && (
-        <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs p-3 rounded-lg mb-4">
-          {syncStatus}
+      {statusMsg && !error && (
+        <div className="bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs p-3 rounded-lg mb-4">
+          ⏳ {statusMsg}
         </div>
       )}
 
@@ -107,7 +117,7 @@ export default function Register({ onRegisterSuccess, switchToLogin }) {
           disabled={loading}
           className="w-full bg-green-600 hover:bg-green-500 text-white font-medium py-2.5 rounded-lg text-sm transition disabled:opacity-50 mt-3"
         >
-          {loading ? 'Creating Account...' : t('nav.register')}
+          {loading ? (statusMsg || 'Creating Account...') : t('nav.register')}
         </button>
       </form>
 

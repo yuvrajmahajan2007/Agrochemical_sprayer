@@ -1,22 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { useI18n } from '../i18n/index.jsx';
 
 export default function Navbar({ user, onLogout, currentTab, setCurrentTab }) {
   const { lang, setLang, t } = useI18n();
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-
-  useEffect(() => {
-    const onUp = () => setIsOnline(true);
-    const onDown = () => setIsOnline(false);
-    window.addEventListener('online', onUp);
-    window.addEventListener('offline', onDown);
-    return () => {
-      window.removeEventListener('online', onUp);
-      window.removeEventListener('offline', onDown);
-    };
-  }, []);
 
   return (
     <nav className="bg-slate-800/90 backdrop-blur border-b border-slate-700 sticky top-0 z-50 px-6 py-3">
@@ -27,12 +13,8 @@ export default function Navbar({ user, onLogout, currentTab, setCurrentTab }) {
           </div>
           <div>
             <span className="text-xl font-bold tracking-tight text-white">{t('brand')}</span>
-            <span className={`hidden sm:inline-block ml-2 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
-              isOnline
-                ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
-                : 'text-amber-300 bg-amber-500/15 border-amber-500/30'
-            }`}>
-              {isOnline ? '🟢 Cloud ResNet-50 AI Online' : '🟠 Offline Edge Fallback Mode'}
+            <span className="hidden sm:inline-block ml-2 text-xs text-emerald-300 font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30">
+              🟢 Cloud ResNet-50 AI Online
             </span>
           </div>
         </div>

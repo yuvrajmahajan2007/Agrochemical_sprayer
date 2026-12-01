@@ -1,44 +1,39 @@
 /**
- * Shared API client for SprayBot frontend.
+ * Shared Cloud API client for SprayBot frontend.
  * Always targets VITE_API_URL (or Render production API) with safe text-first JSON
- * parsing and 3-attempt exponential backoff for Render free-tier cold starts.
+ * parsing, 60s cold-start timeout, and 1 automatic retry on 502/503/504/network error.
  */
 
 export const API_BASE =
   import.meta.env.VITE_API_URL || 'https://spraybot-api-ussf.onrender.com';
 
-const RETRY_DELAYS_MS = [5000, 12000, 20000];
-
-export async function apiFetch(path, options = {}, { onWakeup } = {}) {
+export async function apiFetch(path, options = {}, { onWakeup, timeoutMs = 60000 } = {}) {
   const url = `${API_BASE}${path}`;
-  let res;
-  let lastError;
 
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+  const doFetch = async () => {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), timeoutMs);
+    const wakeTid = onWakeup ? setTimeout(() => onWakeup(), 3000) : null;
     try {
-      res = await fetch(url, options);
-      if (res.status === 502 || res.status === 503 || res.status === 504) {
-        if (attempt < RETRY_DELAYS_MS.length) {
-          if (onWakeup) onWakeup(attempt + 1, RETRY_DELAYS_MS[attempt]);
-          await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-          continue;
-        }
-      }
-      lastError = null;
-      break;
-    } catch (networkErr) {
-      lastError = networkErr;
-      if (attempt < RETRY_DELAYS_MS.length) {
-        if (onWakeup) onWakeup(attempt + 1, RETRY_DELAYS_MS[attempt]);
-        await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-        continue;
-      }
-      throw networkErr;
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(tid);
+      if (wakeTid) clearTimeout(wakeTid);
     }
-  }
+  };
 
-  if (!res && lastError) {
-    throw lastError;
+  let res;
+  try {
+    res = await doFetch();
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      if (onWakeup) onWakeup();
+      await new Promise((r) => setTimeout(r, 4000));
+      res = await doFetch();
+    }
+  } catch (networkErr) {
+    if (onWakeup) onWakeup();
+    await new Promise((r) => setTimeout(r, 4000));
+    res = await doFetch();
   }
 
   const raw = await res.text();
@@ -53,7 +48,7 @@ export async function apiFetch(path, options = {}, { onWakeup } = {}) {
       throw new Error('Invalid JSON response from server.');
     }
   } else if (!res.ok) {
-    throw new Error(`Request failed (${res.status}). Server may be waking up—please try again.`);
+    throw new Error(`Request failed (${res.status}). Cloud server may be waking up—please try again.`);
   } else {
     throw new Error('Empty response from server—please try again.');
   }

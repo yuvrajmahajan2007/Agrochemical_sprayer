@@ -2,8 +2,6 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 import { API_BASE, apiFetch } from '../api.js';
-import { runOfflineEdgePipeline } from '../offline/edgePipeline.js';
-import { recordScanLocal } from '../offline/localStore.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -18,10 +16,6 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
-  const [weatherMode, setWeatherMode] = useState('auto'); // 'auto' | 'safe' | 'high_wind' | 'rain'
-  const [aiMode, setAiMode] = useState(
-    typeof navigator !== 'undefined' && navigator.onLine ? 'online' : 'offline'
-  );
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
 
@@ -51,13 +45,7 @@ export default function ScanPage() {
 
   // Wake Render backend early and capture optional GPS coordinates silently
   useEffect(() => {
-    if (navigator.onLine) {
-      fetch(`${API_BASE}/api/health`).catch(() => {});
-    }
-    const onUp = () => setAiMode('online');
-    const onDown = () => setAiMode('offline');
-    window.addEventListener('online', onUp);
-    window.addEventListener('offline', onDown);
+    fetch(`${API_BASE}/api/health`).catch(() => {});
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
@@ -71,10 +59,6 @@ export default function ScanPage() {
         { timeout: 4000, maximumAge: 300000 }
       );
     }
-    return () => {
-      window.removeEventListener('online', onUp);
-      window.removeEventListener('offline', onDown);
-    };
   }, []);
 
   const fileInputRef = useRef(null);
@@ -217,49 +201,27 @@ export default function ScanPage() {
     if (!fileToAnalyze) return;
 
     setLoading(true);
-    setLoadingText(
-      navigator.onLine ? 'Connecting to ResNet-50 Cloud AI...' : 'Running Offline Edge AI...'
-    );
+    setLoadingText(null);
 
     try {
-      let data = null;
-
-      if (navigator.onLine) {
-        try {
-          const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
-          const formData = new FormData();
-          formData.append('file', compressedFile);
-          if (coords) {
-            formData.append('lat', coords.lat);
-            formData.append('lon', coords.lon);
-          }
-          const token = localStorage.getItem('spraybot_token');
-          const headers = {};
-          if (token) headers['Authorization'] = `Bearer ${token}`;
-
-          data = await apiFetch(
-            '/api/analyze',
-            { method: 'POST', headers, body: formData },
-            { onWakeup: () => setLoadingText('Connecting to ResNet-50 Cloud AI...') }
-          );
-          setAiMode('online');
-        } catch (cloudErr) {
-          console.warn('Cloud ResNet-50 unavailable, switching to Offline Edge fallback:', cloudErr);
-          setLoadingText('Cloud unreachable — switching to Offline Edge AI...');
-        }
+      const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
+      const formData = new FormData();
+      formData.append('file', compressedFile);
+      if (coords) {
+        formData.append('lat', coords.lat);
+        formData.append('lon', coords.lon);
       }
 
-      if (!data) {
-        data = await runOfflineEdgePipeline(fileToAnalyze, {
-          weatherMode,
-          lat: coords?.lat ?? 18.677,
-          lon: coords?.lon ?? 73.893,
-        });
-        setAiMode('offline');
-      }
+      const token = localStorage.getItem('spraybot_token');
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
 
+      const data = await apiFetch(
+        '/api/analyze',
+        { method: 'POST', headers, body: formData },
+        { onWakeup: () => setLoadingText('Waking up cloud server...') }
+      );
       setResult(data);
-      recordScanLocal(data);
 
       // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger
       if (data && data.status !== 'REJECTED_NO_PLANT') {
@@ -399,12 +361,8 @@ export default function ScanPage() {
           <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <span className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
-            aiMode === 'online'
-              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-              : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
-          }`}>
-            {aiMode === 'online' ? '🟢 Cloud ResNet-50 AI Online' : '🟠 Offline Edge Fallback Mode'}
+          <span className="px-3 py-2 rounded-xl border text-xs font-semibold bg-emerald-500/15 border-emerald-500/30 text-emerald-300">
+            🟢 Cloud ResNet-50 AI Online
           </span>
           <button
             type="button"
@@ -471,24 +429,6 @@ export default function ScanPage() {
                 <span>📷</span>
                 <span>Live Web Feed</span>
               </button>
-            </div>
-
-            {/* Offline Field Wind/Weather Selector */}
-            <div className="mb-4 bg-slate-900/70 border border-slate-700/70 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
-              <span className="text-slate-300 font-medium flex items-center gap-1.5">
-                <span>🌤️</span>
-                <span>Field Weather:</span>
-              </span>
-              <select
-                value={weatherMode}
-                onChange={(e) => setWeatherMode(e.target.value)}
-                className="bg-slate-800 border border-slate-600 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-green-500"
-              >
-                <option value="auto">Auto (Live / Offline Safe)</option>
-                <option value="safe">Safe (&lt;12 km/h Wind)</option>
-                <option value="high_wind">High Wind (&gt;12 km/h Lockout)</option>
-                <option value="rain">Rain Risk (&ge;50% Lockout)</option>
-              </select>
             </div>
 
             {desktopCamNotice && inputMode === 'camera' && (

@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { getHistoryLocal } from '../offline/localStore.js';
+import { apiFetch } from '../api.js';
 
 export default function History() {
   const { t } = useI18n();
-  const [history, setHistory] = useState(() => getHistoryLocal());
+  const [history, setHistory] = useState([]);
 
   useEffect(() => {
-    setHistory(getHistoryLocal());
+    const token = localStorage.getItem('spraybot_token');
+    if (!token) return;
+    apiFetch('/api/history', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((data) => setHistory(data.history || []))
+      .catch((err) => console.error('History load failed:', err));
   }, []);
 
   return (

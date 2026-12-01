@@ -1,39 +1,41 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { loginHybrid, loginLocal } from '../offline/localStore.js';
+import { apiFetch } from '../api.js';
 
 export default function Login({ onLoginSuccess, switchToRegister }) {
   const { t } = useI18n();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const completeLogin = (data) => {
-    localStorage.setItem('spraybot_token', data.token);
-    localStorage.setItem('spraybot_user', JSON.stringify(data.user));
-    onLoginSuccess(data.user);
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setStatusMsg('');
     setLoading(true);
 
     try {
-      const data = await loginHybrid({ username, password });
-      completeLogin(data);
+      const data = await apiFetch(
+        '/api/login',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: username.trim().toLowerCase(), password }),
+        },
+        { onWakeup: () => setStatusMsg('Waking up cloud server...') }
+      );
+
+      localStorage.setItem('spraybot_token', data.token || data.access_token || '');
+      localStorage.setItem('spraybot_user', JSON.stringify(data.user));
+      onLoginSuccess(data.user);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+      setStatusMsg('');
     }
-  };
-
-  const handleDemoLogin = () => {
-    setError('');
-    const data = loginLocal({ username: 'yuvraj', password: 'spraybot123' });
-    completeLogin(data);
   };
 
   return (
@@ -49,6 +51,12 @@ export default function Login({ onLoginSuccess, switchToRegister }) {
       {error && (
         <div className="bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs p-3 rounded-lg mb-4">
           {error}
+        </div>
+      )}
+
+      {statusMsg && !error && (
+        <div className="bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs p-3 rounded-lg mb-4">
+          ⏳ {statusMsg}
         </div>
       )}
 
@@ -82,20 +90,9 @@ export default function Login({ onLoginSuccess, switchToRegister }) {
           disabled={loading}
           className="w-full bg-green-600 hover:bg-green-500 text-white font-medium py-2.5 rounded-lg text-sm transition disabled:opacity-50 mt-2"
         >
-          {loading ? 'Authenticating...' : t('nav.login')}
+          {loading ? (statusMsg || 'Authenticating...') : t('nav.login')}
         </button>
       </form>
-
-      <div className="mt-4 pt-4 border-t border-slate-700/70">
-        <button
-          type="button"
-          onClick={handleDemoLogin}
-          className="w-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold py-2.5 rounded-lg text-xs transition flex items-center justify-center gap-2"
-        >
-          <span>⚡</span>
-          <span>Quick Field Demo Login (Offline Ready)</span>
-        </button>
-      </div>
 
       <div className="text-center mt-6 text-xs text-slate-400">
         Don't have an account?{' '}

@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useI18n } from '../i18n/index.jsx';
-import { getAnalyticsLocal } from '../offline/localStore.js';
+import { apiFetch } from '../api.js';
 
 export default function Dashboard({ user, onStartScan }) {
   const { t } = useI18n();
-  const [analytics, setAnalytics] = useState(() => getAnalyticsLocal());
+  const [analytics, setAnalytics] = useState(null);
 
   useEffect(() => {
-    setAnalytics(getAnalyticsLocal());
+    const token = localStorage.getItem('spraybot_token');
+    if (!token) return;
+    apiFetch('/api/analytics', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((data) => setAnalytics(data))
+      .catch((err) => console.error('Analytics load failed:', err));
   }, []);
 
   return (
