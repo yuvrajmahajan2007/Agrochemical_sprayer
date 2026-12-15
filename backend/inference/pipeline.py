@@ -56,6 +56,7 @@ class SprayBotPipeline:
                 "guidance": guidance_msg,
                 "stage": 1,
                 "plant_detected": False,
+                "framing_warning": False,
                 "leaf_coverage_pct": plant_area_pct,
                 "plant_area_pct": plant_area_pct,
                 "crop": "No Plant Detected",
@@ -203,11 +204,16 @@ class SprayBotPipeline:
         del heatmap_masked, lesion_mask, overlay_bgr, plant_mask
         gc.collect()
 
+        framing_warning = bool(
+            float(calc.get("affected_area_pct", 0.0)) >= 92.0 or float(crop_conf) < 0.65
+        )
+
         return {
             "status": status,
             "message": "Analysis completed successfully.",
             "stage": 6,
             "plant_detected": True,
+            "framing_warning": framing_warning,
             "leaf_coverage_pct": plant_area_pct,
             "plant_area_pct": plant_area_pct,
             "crop": crop_name,

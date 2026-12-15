@@ -485,6 +485,10 @@ export default function ScanPage() {
                   className="hidden"
                 />
 
+                <p className="text-[11px] text-emerald-300/90 bg-emerald-950/30 border border-emerald-700/40 rounded-lg px-3 py-1.5 mb-3">
+                  📸 Upload a close-up photo of a single leaf for accurate diagnosis—avoid whole-plant shots.
+                </p>
+
                 <div
                   onClick={() => fileInputRef.current?.click()}
                   className="border-2 border-dashed border-slate-600 hover:border-green-500 rounded-xl p-8 text-center cursor-pointer transition bg-slate-900/40 hover:bg-slate-900/80 aspect-video flex flex-col items-center justify-center"

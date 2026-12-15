@@ -159,6 +159,20 @@ export default function ScanResultPanel({
         </div>
       )}
 
+      {!isRejected && result.framing_warning && (
+        <div className="bg-amber-500/10 border border-amber-500/40 text-amber-200 p-3.5 rounded-xl text-xs flex items-start gap-2.5">
+          <span className="text-base">⚠️</span>
+          <div>
+            <p className="font-semibold text-amber-300">
+              Borderline Framing or Crop Confidence Detected
+            </p>
+            <p className="text-slate-300 mt-0.5">
+              Upload a closer single-leaf photo against a plain background (avoid wide whole-plant shots) for higher diagnostic accuracy.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Metrics Grid */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-slate-900/60 p-4 rounded-xl border border-slate-700/50">

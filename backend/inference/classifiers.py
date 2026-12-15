@@ -17,6 +17,7 @@ import torch
 from torchvision import transforms
 
 from backend.config import CONFIDENCE_FLOOR
+from backend.inference.segmenter import get_plant_mask
 from ml_pipeline.architectures import build_crop_classifier, build_disease_classifier
 
 _MAPPINGS_PATH = Path(__file__).resolve().parent / "class_mappings.json"
@@ -323,9 +324,32 @@ class ModelManager:
             logging.info("Best disease checkpoint not found; using mock predictor.")
             self.has_real_weights = False
 
-    def _preprocess(self, image_bgr: np.ndarray) -> torch.Tensor:
-        """Convert BGR image to RGB and apply the transform pipeline."""
-        image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+    def _extract_exg_roi(self, image_bgr: np.ndarray) -> np.ndarray:
+        """Crop tightly around the ExG vegetation mask when coverage is 15%-90%."""
+        try:
+            mask, plant_pixels, _ = get_plant_mask(image_bgr)
+            total_pixels = image_bgr.shape[0] * image_bgr.shape[1]
+            if total_pixels <= 0 or plant_pixels <= 0:
+                return image_bgr
+            ratio = plant_pixels / float(total_pixels)
+            if 0.15 <= ratio <= 0.90:
+                x, y, bw, bh = cv2.boundingRect(mask)
+                if bw > 20 and bh > 20:
+                    pad_x = int(bw * 0.06)
+                    pad_y = int(bh * 0.06)
+                    x0 = max(0, x - pad_x)
+                    y0 = max(0, y - pad_y)
+                    x1 = min(image_bgr.shape[1], x + bw + pad_x)
+                    y1 = min(image_bgr.shape[0], y + bh + pad_y)
+                    return image_bgr[y0:y1, x0:x1]
+        except Exception:
+            pass
+        return image_bgr
+
+    def _preprocess(self, image_bgr: np.ndarray, use_roi: bool = False) -> torch.Tensor:
+        """Convert BGR image (optionally ExG-ROI cropped) to RGB tensor."""
+        src = self._extract_exg_roi(image_bgr) if use_roi else image_bgr
+        image_rgb = cv2.cvtColor(src, cv2.COLOR_BGR2RGB)
         return self.transform(image_rgb)
 
     def predict_crop(self, image_bgr: np.ndarray) -> Tuple[str, float]:
@@ -350,7 +374,7 @@ class ModelManager:
         """Predict disease for the identified crop species."""
         available_diseases = CLASS_MAPPINGS["diseases"].get(crop_name, ["healthy"])
         if self.disease_model is not None:
-            tensor = self._preprocess(image_bgr).unsqueeze(0).to(self.device)
+            tensor = self._preprocess(image_bgr, use_roi=True).unsqueeze(0).to(self.device)
             with torch.no_grad():
                 logits = self.disease_model(tensor)
                 # Restrict logits to the detected crop only when a real crop model is active
@@ -364,11 +388,29 @@ class ModelManager:
                         mask = torch.full_like(logits, float("-inf"))
                         mask[:, valid_indices] = logits[:, valid_indices]
                         logits = mask
-                probs = torch.softmax(logits, dim=1).squeeze().detach().cpu().numpy()
+                    probs = torch.softmax(logits, dim=1).squeeze().detach().cpu().numpy()
+                    idx = int(np.argmax(probs))
+                    confidence = float(probs[idx])
+                    full_label = self.idx_to_class.get(idx, f"{crop_name}__healthy")
+                else:
+                    # Single-model mode: aggregate probabilities per crop first so 7 Cotton classes
+                    # cannot outvote 6 Sorghum classes by single-class plurality alone.
+                    probs = torch.softmax(logits, dim=1).squeeze().detach().cpu().numpy()
+                    crop_scores: Dict[str, float] = {}
+                    for i, lbl in self.idx_to_class.items():
+                        c_key = lbl.split("__", 1)[0] if "__" in lbl else "cotton"
+                        crop_scores[c_key] = crop_scores.get(c_key, 0.0) + float(probs[i])
 
-            idx = int(np.argmax(probs))
-            confidence = float(probs[idx])
-            full_label = self.idx_to_class.get(idx, f"{crop_name or 'cotton'}__healthy")
+                    winning_crop = max(crop_scores, key=crop_scores.get) if crop_scores else "cotton"
+                    winning_crop_conf = float(crop_scores.get(winning_crop, 0.0))
+                    win_indices = [
+                        i for i, lbl in self.idx_to_class.items()
+                        if lbl.startswith(f"{winning_crop}__")
+                    ]
+                    idx = max(win_indices, key=lambda i: float(probs[i])) if win_indices else int(np.argmax(probs))
+                    confidence = float(probs[idx])
+                    full_label = self.idx_to_class.get(idx, f"{winning_crop}__healthy")
+
             if "__" in full_label:
                 inferred_crop, disease_name = full_label.split("__", 1)
                 self.last_inferred_crop = inferred_crop

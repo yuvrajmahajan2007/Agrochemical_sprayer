@@ -26,10 +26,14 @@ def scan_dataset(root: Path) -> dict:
     """Return a mapping of class_name -> list of image paths.
 
     Supports both flat `dataset/<class>/` and nested `dataset/<crop>/<disease>/` layouts.
+    Restricts to active trained crops (cotton, sorghum) matching the 13-class checkpoint.
     """
+    supported_crops = {"cotton", "sorghum"}
     class_to_images = defaultdict(list)
     for crop_dir in sorted(root.iterdir()):
         if not crop_dir.is_dir():
+            continue
+        if crop_dir.name not in supported_crops:
             continue
         sub_dirs = [d for d in sorted(crop_dir.iterdir()) if d.is_dir()]
         if sub_dirs:
