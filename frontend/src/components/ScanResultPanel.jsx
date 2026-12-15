@@ -70,8 +70,12 @@ export default function ScanResultPanel({
 
   if (!result) return null;
 
-  const isSpraying = result.spray_decision === 'ON';
-  const isRejected = result.status === 'REJECTED_NO_PLANT';
+  const isNoPlant =
+    result.plant_detected === false ||
+    result.crop === 'No Plant Detected' ||
+    result.status === 'REJECTED_NO_PLANT';
+  const isSpraying = !isNoPlant && result.spray_decision === 'ON';
+  const isRejected = isNoPlant;
   const isUncertain = result.status === 'UNCERTAIN_LOW_CONFIDENCE';
   const hw = result.hardware;
   const weather = result.weather;
@@ -139,11 +143,18 @@ export default function ScanResultPanel({
       </div>
 
       {isRejected && (
-        <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 p-4 rounded-xl text-sm flex items-start gap-3">
-          <span className="text-xl">⚠️</span>
-          <div>
-            <p className="font-semibold">{t('results.alert_no_plant')}</p>
-            <p className="text-xs text-amber-400/80 mt-1">Detected coverage: {result.plant_area_pct}% (Required: ≥ 2.0%)</p>
+        <div className="bg-amber-500/15 border border-amber-500/40 text-amber-200 p-4 rounded-xl text-sm flex items-start gap-3">
+          <span className="text-2xl">⚠️</span>
+          <div className="space-y-1">
+            <p className="font-bold text-amber-300">
+              No Plant Leaf Detected — Actuator Locked (CLOSED)
+            </p>
+            <p className="text-xs text-slate-200">
+              {result.guidance || t('results.alert_no_plant')}
+            </p>
+            <p className="text-xs text-amber-400/90 font-mono">
+              Leaf coverage: {result.leaf_coverage_pct ?? result.plant_area_pct ?? 0}% (Required: ≥ 8.0%) · Chemical: 0 mL · Cost: ₹0
+            </p>
           </div>
         </div>
       )}
@@ -213,7 +224,7 @@ export default function ScanResultPanel({
       </div>
 
       {/* Recommended Treatment & Tank Advisory */}
-      {result.treatment && (
+      {!isNoPlant && result.treatment && (
         <div className={`p-5 rounded-xl border space-y-3 ${
           result.treatment.category === 'Healthy'
             ? 'bg-green-950/20 border-green-800/40'
@@ -457,7 +468,9 @@ export default function ScanResultPanel({
         const activeNozzleCode =
           effectiveSpraying && activeNozzlesList.length > 0 ? activeNozzlesList.join('+') : 'N0';
         const durationMs = Math.round((result.spray_duration_sec || 0) * 1000);
-        const espPacket = effectiveSpraying
+        const espPacket = isNoPlant
+          ? '$STANDBY,N0,PWM0,NONE,0ms,DRIFT0*CS'
+          : effectiveSpraying
           ? `$SPRAY,${activeNozzleCode},PWM${pwmDuty},${result.tank_id || 'TANK_A'},${durationMs}ms,DRIFT${driftRiskPct}*CS`
           : `$STANDBY,N0,PWM0,NONE,0ms,DRIFT${driftRiskPct}*CS`;
 
@@ -683,7 +696,7 @@ export default function ScanResultPanel({
       </div>
 
       {/* Economic Cost Savings (₹) & Farmer Prescription Slip (Bottom of Scan Result) */}
-      {(() => {
+      {!isNoPlant && (() => {
         const isInsecticide = result.tank_id === 'TANK_B';
         const blanketCostInr = isInsecticide ? 1600 : 1450;
         const zones = nozzleGrid?.zones || {};

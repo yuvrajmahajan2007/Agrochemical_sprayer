@@ -45,20 +45,35 @@ class SprayBotPipeline:
         plant_mask, plant_ratio, has_plant = segment_plant_exg(image_bgr)
         plant_area_pct = round(plant_ratio * 100.0, 2)
 
-        if not has_plant:
+        if not has_plant or plant_area_pct < 8.0:
+            guidance_msg = (
+                "No crop leaf detected in frame. Point camera at a single plant leaf "
+                "against a plain background and re-scan."
+            )
             return {
                 "status": "REJECTED_NO_PLANT",
-                "message": f"Plant coverage ({plant_area_pct}%) is below minimum required threshold ({MIN_PLANT_PIXEL_RATIO * 100}%).",
+                "message": f"Leaf coverage ({plant_area_pct}%) is below minimum required threshold (8.0%).",
+                "guidance": guidance_msg,
                 "stage": 1,
+                "plant_detected": False,
+                "leaf_coverage_pct": plant_area_pct,
                 "plant_area_pct": plant_area_pct,
-                "crop": "None",
-                "disease": "None",
+                "crop": "No Plant Detected",
+                "crop_label": "No Plant Detected",
+                "disease": "Non-Leaf Object / Background",
+                "disease_label": "Non-Leaf Object / Background",
                 "confidence": 0.0,
+                "infected_area_pct": 0.0,
                 "affected_area_pct": 0.0,
-                "severity": "N/A",
+                "severity": "NONE",
+                "nozzle_status": "CLOSED",
                 "spray_decision": "OFF",
+                "spray_duration_ms": 0,
                 "spray_duration_sec": 0.0,
+                "chemical_volume_ml": 0,
                 "spray_volume_ml": 0.0,
+                "tank": "NONE",
+                "tank_id": "NONE",
                 "nozzle_grid": {
                     "mask": "000",
                     "zones": {"left": False, "center": False, "right": False},
@@ -192,6 +207,8 @@ class SprayBotPipeline:
             "status": status,
             "message": "Analysis completed successfully.",
             "stage": 6,
+            "plant_detected": True,
+            "leaf_coverage_pct": plant_area_pct,
             "plant_area_pct": plant_area_pct,
             "crop": crop_name,
             "crop_label": crop_label,

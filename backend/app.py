@@ -221,9 +221,10 @@ def analyze_image():
     result["chemical_type"] = tank_info["chemical_type"]
 
     # Trigger virtual/physical 3-nozzle pump and attach hardware telemetry
+    plant_detected = result.get("plant_detected", result.get("status") != "REJECTED_NO_PLANT")
     spray_decision = result.get("spray_decision", "OFF")
     nozzle_mask = result.get("nozzle_grid", {}).get("mask", "111")
-    if spray_decision == "ON":
+    if plant_detected and spray_decision == "ON":
         hw_telemetry = pump.spray(
             result.get("spray_duration_sec", 0.0),
             nozzle_mask=nozzle_mask,
@@ -231,6 +232,7 @@ def analyze_image():
         )
     else:
         hw_telemetry = pump.off()
+        hw_telemetry["esp32_packet"] = "$STANDBY,N0,PWM0,NONE,0ms,DRIFT0*CS"
     result["hardware"] = hw_telemetry
 
     # Persist to scan_history if user session or bearer token is active
