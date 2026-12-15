@@ -8,7 +8,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120 "backend.app:app"
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 1 --max-requests 50 --max-requests-jitter 10 --timeout 120 "backend.app:app"
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
@@ -16,6 +16,14 @@ services:
         value: "false"
       - key: OMP_NUM_THREADS
         value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: TORCH_NUM_THREADS
+        value: "1"
+      - key: MALLOC_TRIM_THRESHOLD_
+        value: "100000"
       - key: MALLOC_ARENA_MAX
         value: "2"
       - key: FRONTEND_ORIGIN

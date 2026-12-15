@@ -3,6 +3,7 @@
 Precision Agricultural Spraying Simulation - Phase 1 Auth Rebuild & Decision Pipeline.
 """
 
+import ctypes
 import gc
 import os
 from functools import wraps
@@ -10,6 +11,21 @@ from flask import Flask, request, jsonify, session
 from flask_cors import CORS
 import cv2
 import numpy as np
+import torch
+
+try:
+    torch.set_num_threads(1)
+except Exception:
+    pass
+
+
+def _trim_memory():
+    """Force Python GC and Linux glibc malloc_trim to keep RSS under Render 512 MB."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 from backend.config import SECRET_KEY
 from backend.auth.security import init_db
@@ -88,6 +104,7 @@ app.register_blueprint(auth_bp)
 # Initialize 6-Stage AI Decision Pipeline & Virtual Hardware Controller
 pipeline = SprayBotPipeline()
 pump = PumpController()
+_trim_memory()
 
 
 def login_required(f):
@@ -205,12 +222,26 @@ def analyze_image():
     if image_bgr is None:
         return jsonify({"error": "Invalid image file format"}), 400
 
-    # Run 6-stage decision pipeline
-    result = pipeline.analyze(image_bgr)
+    # Immediately downscale large camera uploads to <=384px to stay under 512 MB RAM
+    h, w = image_bgr.shape[:2]
+    if max(h, w) > 384:
+        scale = 384.0 / float(max(h, w))
+        image_bgr = cv2.resize(
+            image_bgr,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
 
-    # Free raw upload buffers promptly to keep RSS well under 512 MB
+    target_crop = (request.form.get("target_crop") or "").strip().lower()
+    if target_crop not in ("cotton", "sorghum"):
+        target_crop = None
+
+    # Run 6-stage decision pipeline
+    result = pipeline.analyze(image_bgr, target_crop=target_crop)
+
+    # Free raw upload buffers promptly & trim glibc arenas to keep RSS < 420 MB
     del file_bytes, np_arr, image_bgr
-    gc.collect()
+    _trim_memory()
 
     # Check live weather safety (drift & rain wash-off lockout)
     raw_lat = request.form.get("lat")

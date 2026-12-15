@@ -16,6 +16,7 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
+  const [targetCrop, setTargetCrop] = useState('auto'); // 'auto' | 'cotton' | 'sorghum'
   const [backendReady, setBackendReady] = useState(false);
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
@@ -240,6 +241,9 @@ export default function ScanPage() {
       if (coords) {
         formData.append('lat', coords.lat);
         formData.append('lon', coords.lon);
+      }
+      if (targetCrop !== 'auto') {
+        formData.append('target_crop', targetCrop);
       }
 
       const token = localStorage.getItem('spraybot_token');
@@ -474,6 +478,28 @@ export default function ScanPage() {
                 Desktop mode: Live webcam active (native Camera app launches on mobile)
               </div>
             )}
+
+            {/* Optional Crop Filter (Auto-Detect / Cotton / Sorghum) */}
+            <div className="mb-3 bg-slate-900/60 border border-slate-700/70 rounded-xl p-1.5 flex items-center gap-1 text-[11px] font-semibold">
+              {[
+                { id: 'auto', label: 'Auto-Detect' },
+                { id: 'cotton', label: 'Cotton (कापूस)' },
+                { id: 'sorghum', label: 'Sorghum (ज्वारी)' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTargetCrop(opt.id)}
+                  className={`flex-1 py-1.5 px-2 rounded-lg transition ${
+                    targetCrop === opt.id
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
             {inputMode === 'upload' ? (
               <>

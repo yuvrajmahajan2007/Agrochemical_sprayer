@@ -26,10 +26,10 @@ class SprayBotPipeline:
         _, buf = cv2.imencode(".jpg", img_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
         return base64.b64encode(buf).decode("utf-8")
 
-    def analyze(self, image_bgr: np.ndarray) -> Dict[str, Any]:
+    def analyze(self, image_bgr: np.ndarray, target_crop: Optional[str] = None) -> Dict[str, Any]:
         """Runs the complete 6-stage precision decision pipeline."""
-        # Cap input resolution to 512px max dimension to prevent multi-megapixel OOM on Render 512 MB tier
-        max_dim = 512
+        # Cap input resolution to 384px max dimension to stay strictly under Render 512 MB RAM
+        max_dim = 384
         h, w = image_bgr.shape[:2]
         if max(h, w) > max_dim:
             scale = max_dim / float(max(h, w))
@@ -88,18 +88,34 @@ class SprayBotPipeline:
         # ==========================================
         # STAGE 2 & 3: Crop + Disease Classification & Confidence Floor (Fixes Bug C)
         # ==========================================
+        forced_crop = target_crop.strip().lower() if target_crop else ""
+        if forced_crop not in ("cotton", "sorghum"):
+            forced_crop = ""
+
         if (
             getattr(self.model_mgr, "crop_model", None) is None
             and getattr(self.model_mgr, "disease_model", None) is not None
         ):
-            disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, "")
-            crop_name = getattr(self.model_mgr, "last_inferred_crop", None) or "cotton"
+            if forced_crop:
+                disease_name, disease_conf = self.model_mgr.predict_disease(
+                    image_bgr, forced_crop, target_crop=forced_crop
+                )
+            else:
+                disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, "")
+            crop_name = getattr(self.model_mgr, "last_inferred_crop", None) or forced_crop or "cotton"
             crop_conf = getattr(self.model_mgr, "last_inferred_crop_conf", None)
             if crop_conf is None:
                 crop_conf = disease_conf
         else:
             crop_name, crop_conf = self.model_mgr.predict_crop(image_bgr)
-            disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, crop_name)
+            if forced_crop:
+                crop_name = forced_crop
+                crop_conf = 1.0
+                disease_name, disease_conf = self.model_mgr.predict_disease(
+                    image_bgr, crop_name, target_crop=forced_crop
+                )
+            else:
+                disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, crop_name)
 
 # Low confidence handling moved to later stage after metrics calculation.
 

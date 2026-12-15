@@ -9,7 +9,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -241,6 +241,7 @@ class ModelManager:
 
         try:
             torch.set_num_threads(1)
+            torch.set_num_interop_threads(1)
         except Exception:
             pass
 
@@ -370,16 +371,22 @@ class ModelManager:
             confidence = 0.88
         return crop_name, confidence
 
-    def predict_disease(self, image_bgr: np.ndarray, crop_name: str) -> Tuple[str, float]:
-        """Predict disease for the identified crop species."""
-        available_diseases = CLASS_MAPPINGS["diseases"].get(crop_name, ["healthy"])
+    def predict_disease(
+        self, image_bgr: np.ndarray, crop_name: str, target_crop: Optional[str] = None
+    ) -> Tuple[str, float]:
+        """Predict disease for the identified (or user-specified) crop species."""
+        forced_crop = target_crop.strip().lower() if target_crop else ""
+        if forced_crop not in ("cotton", "sorghum"):
+            forced_crop = ""
+        available_diseases = CLASS_MAPPINGS["diseases"].get(forced_crop or crop_name, ["healthy"])
         if self.disease_model is not None:
             tensor = self._preprocess(image_bgr, use_roi=True).unsqueeze(0).to(self.device)
             with torch.no_grad():
                 logits = self.disease_model(tensor)
-                # Restrict logits to the detected crop only when a real crop model is active
-                if self.crop_model is not None and crop_name:
-                    prefix = f"{crop_name}__"
+                active_crop = forced_crop or (crop_name if self.crop_model is not None and crop_name else "")
+                # Restrict logits to the forced or detected crop when applicable
+                if active_crop:
+                    prefix = f"{active_crop}__"
                     valid_indices = [
                         idx for idx, label in self.idx_to_class.items()
                         if label.startswith(prefix)
@@ -391,7 +398,7 @@ class ModelManager:
                     probs = torch.softmax(logits, dim=1).squeeze().detach().cpu().numpy()
                     idx = int(np.argmax(probs))
                     confidence = float(probs[idx])
-                    full_label = self.idx_to_class.get(idx, f"{crop_name}__healthy")
+                    full_label = self.idx_to_class.get(idx, f"{active_crop}__healthy")
                 else:
                     # Single-model mode: aggregate probabilities per crop first so 7 Cotton classes
                     # cannot outvote 6 Sorghum classes by single-class plurality alone.
