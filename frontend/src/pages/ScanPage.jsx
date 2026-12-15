@@ -16,6 +16,7 @@ export default function ScanPage() {
   const [loadingText, setLoadingText] = useState(null);
   const [result, setResult] = useState(null);
   const [coords, setCoords] = useState(null);
+  const [backendReady, setBackendReady] = useState(false);
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
 
@@ -52,9 +53,26 @@ export default function ScanPage() {
   const isMobileDevice =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  // Wake Render backend early and capture optional GPS coordinates silently
+  // Poll /api/health until Render backend responds 200 OK, and capture optional GPS coordinates
   useEffect(() => {
-    fetch(`${API_BASE}/api/health`).catch(() => {});
+    let cancelled = false;
+    const wakeBackend = async () => {
+      for (let attempt = 0; attempt < 25 && !cancelled; attempt++) {
+        try {
+          const res = await fetch(`${API_BASE}/api/health`);
+          if (res.ok) {
+            if (!cancelled) setBackendReady(true);
+            return;
+          }
+        } catch {
+          // Cold-starting; retry after 3.5s
+        }
+        await new Promise((r) => setTimeout(r, 3500));
+      }
+      // Allow manual attempt even if health polling timed out after ~90s
+      if (!cancelled) setBackendReady(true);
+    };
+    wakeBackend();
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
@@ -68,6 +86,9 @@ export default function ScanPage() {
         { timeout: 4000, maximumAge: 300000 }
       );
     }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fileInputRef = useRef(null);
@@ -228,7 +249,7 @@ export default function ScanPage() {
       const data = await apiFetch(
         '/api/analyze',
         { method: 'POST', headers, body: formData },
-        { onWakeup: () => setLoadingText('Waking up cloud server...') }
+        { onWakeup: () => setLoadingText('Waking up AI engine, retrying...') }
       );
       setResult(data);
       if (data?.weather?.wind_speed_kmh !== undefined && data?.weather?.wind_speed_kmh !== null) {
@@ -374,8 +395,12 @@ export default function ScanPage() {
           <p className="text-sm text-slate-400 mt-1">{t('scan.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <span className="px-3 py-2 rounded-xl border text-xs font-semibold bg-emerald-500/15 border-emerald-500/30 text-emerald-300">
-            🟢 Cloud ResNet-50 AI Online
+          <span className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
+            backendReady
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+              : 'bg-amber-500/15 border-amber-500/30 text-amber-300 animate-pulse'
+          }`}>
+            {backendReady ? '🟢 Cloud ResNet-50 AI Online' : '⏳ Waking up AI engine...'}
           </span>
           <button
             type="button"
@@ -499,11 +524,13 @@ export default function ScanPage() {
                 </div>
 
                 <button
-                  disabled={!selectedFile || loading}
+                  disabled={!selectedFile || !backendReady || loading}
                   onClick={handleRunScan}
                   className="w-full mt-4 bg-green-600 hover:bg-green-500 text-white font-semibold py-3 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2"
                 >
-                  {loading ? (
+                  {!backendReady ? (
+                    <span>⏳ Waking up AI engine...</span>
+                  ) : loading ? (
                     <span>⏳ {loadingText || t('scan.analyzing')}</span>
                   ) : (
                     <span>⚡ Run Precision 6-Stage Scan</span>
@@ -557,11 +584,13 @@ export default function ScanPage() {
 
                   <button
                     type="button"
-                    disabled={!cameraReady || !!cameraError || loading}
+                    disabled={!cameraReady || !!cameraError || !backendReady || loading}
                     onClick={handleCaptureAndAnalyze}
                     className="flex-1 bg-green-600 hover:bg-green-500 text-white font-semibold py-2.5 px-4 rounded-xl shadow-lg shadow-green-600/30 transition disabled:opacity-40 flex items-center justify-center gap-2 text-sm"
                   >
-                    {loading ? (
+                    {!backendReady ? (
+                      <span>⏳ Waking up AI engine...</span>
+                    ) : loading ? (
                       <span>⏳ {loadingText || t('scan.analyzing')}</span>
                     ) : (
                       <span>📸 Capture &amp; Analyze</span>

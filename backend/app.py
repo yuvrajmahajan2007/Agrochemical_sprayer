@@ -33,25 +33,51 @@ app.secret_key = os.getenv("SECRET_KEY", SECRET_KEY)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
-# Enable CORS — configurable via env for cloud deployment
-_frontend_origin = os.getenv("FRONTEND_ORIGIN", "")
-if _frontend_origin and _frontend_origin != "*":
-    _cors_origins = [o.strip() for o in _frontend_origin.split(",")]
+# Enable CORS — always allow SprayBot Render frontend + localhost + FRONTEND_ORIGIN env var
+_default_origins = [
+    "https://spraybot-web.onrender.com",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+]
+_frontend_origin = os.getenv("FRONTEND_ORIGIN", "").strip()
+if _frontend_origin == "*":
+    _cors_origins = "*"
+elif _frontend_origin:
+    _cors_origins = list(dict.fromkeys([o.strip() for o in _frontend_origin.split(",") if o.strip()] + _default_origins))
 else:
-    _cors_origins = [
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-    ]
-    if _frontend_origin == "*":
-        _cors_origins = "*"
+    _cors_origins = _default_origins
 
 CORS(
     app,
-    origins=_cors_origins,
+    resources={r"/*": {"origins": _cors_origins}},
     supports_credentials=True,
 )
+
+
+@app.after_request
+def ensure_cors_headers(response):
+    """Guarantee CORS headers are present on all responses, including 500 errors."""
+    origin = request.headers.get("Origin", "")
+    if _cors_origins == "*":
+        response.headers.setdefault("Access-Control-Allow-Origin", "*")
+    elif origin in _cors_origins:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+    else:
+        response.headers.setdefault("Access-Control-Allow-Origin", "https://spraybot-web.onrender.com")
+    response.headers.setdefault("Access-Control-Allow-Credentials", "true")
+    response.headers.setdefault("Access-Control-Allow-Headers", "Content-Type, Authorization")
+    response.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    return response
+
+
+@app.errorhandler(Exception)
+def handle_unhandled_exception(err):
+    """Return structured JSON on unexpected exceptions so CORS headers remain intact."""
+    app.logger.exception("Unhandled server exception: %s", err)
+    return jsonify({"error": f"Internal server error: {err}"}), 500
 
 # Initialize database tables on startup
 init_db()

@@ -22,18 +22,25 @@ export async function apiFetch(path, options = {}, { onWakeup, timeoutMs = 60000
     }
   };
 
+  const retryDelays = [4000, 8000];
   let res;
-  try {
-    res = await doFetch();
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
-      if (onWakeup) onWakeup();
-      await new Promise((r) => setTimeout(r, 4000));
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    try {
       res = await doFetch();
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retryDelays.length) {
+        if (onWakeup) onWakeup();
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+        continue;
+      }
+      break;
+    } catch (networkErr) {
+      if (attempt < retryDelays.length) {
+        if (onWakeup) onWakeup();
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+        continue;
+      }
+      throw networkErr;
     }
-  } catch (networkErr) {
-    if (onWakeup) onWakeup();
-    await new Promise((r) => setTimeout(r, 4000));
-    res = await doFetch();
   }
 
   const raw = await res.text();
