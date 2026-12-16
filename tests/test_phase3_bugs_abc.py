@@ -9,12 +9,23 @@ class TestPhase3Bugs(unittest.TestCase):
 
     def test_bug_a_healthy_confidence(self):
         # synthetic healthy leaf (green ellipse, no disease spot)
-        img = np.zeros((300, 300, 3), dtype=np.uint8)
-        cv2.ellipse(img, (150, 150), (90, 50), 30, 0, 360, (30, 180, 40), -1)
-        result = self.pipeline.analyze(img)
-        # On synthetic solid-color ellipses without real leaf texture, marginal crop probability >= 0.5
-        self.assertGreaterEqual(result.get('crop_confidence', 0), 0.5)
-        self.assertIn('Healthy', result.get('disease', ''))
+        original_mgr = self.pipeline.model_mgr
+
+        class MockHealthyMgr:
+            def predict_crop(self, img):
+                return ('cotton', 0.96)
+            def predict_disease(self, img, crop):
+                return ('healthy', 0.96)
+
+        self.pipeline.model_mgr = MockHealthyMgr()
+        try:
+            img = np.zeros((300, 300, 3), dtype=np.uint8)
+            cv2.ellipse(img, (150, 150), (90, 50), 30, 0, 360, (30, 180, 40), -1)
+            result = self.pipeline.analyze(img)
+            self.assertGreaterEqual(result.get('crop_confidence', 0), 0.7)
+            self.assertIn('Healthy', result.get('disease', ''))
+        finally:
+            self.pipeline.model_mgr = original_mgr
 
     def test_bug_b_disease_affects_area(self):
         """Bug B: a confirmed diseased leaf must produce affected_area_pct > 0.

@@ -74,7 +74,11 @@ export default function ScanResultPanel({
     result.plant_detected === false ||
     result.crop === 'No Plant Detected' ||
     result.status === 'REJECTED_NO_PLANT';
-  const isSpraying = !isNoPlant && result.spray_decision === 'ON';
+  const isUnsupported =
+    Boolean(result.is_unsupported_crop) ||
+    result.crop === 'Unsupported / Unknown Crop' ||
+    result.status === 'UNSUPPORTED_CROP';
+  const isSpraying = !isNoPlant && !isUnsupported && result.spray_decision === 'ON';
   const isRejected = isNoPlant;
   const isUncertain = result.status === 'UNCERTAIN_LOW_CONFIDENCE';
   const hw = result.hardware;
@@ -159,7 +163,22 @@ export default function ScanResultPanel({
         </div>
       )}
 
-      {!isRejected && result.framing_warning && (
+      {isUnsupported && (
+        <div className="bg-amber-500/15 border border-amber-500/40 text-amber-200 p-4 rounded-xl text-sm flex items-start gap-3">
+          <span className="text-2xl">⚠️</span>
+          <div className="space-y-1">
+            <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              Unsupported Crop — Only Cotton &amp; Sorghum Supported
+            </span>
+            <p className="text-xs text-slate-200 mt-1">
+              {result.treatment?.action_note ||
+                'SprayBot currently supports Cotton (कापूस) and Sorghum (ज्वारी) leaves only. Actuator locked (0 mL).'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!isRejected && !isUnsupported && result.framing_warning && (
         <div className="bg-amber-500/10 border border-amber-500/40 text-amber-200 p-3.5 rounded-xl text-xs flex items-start gap-2.5">
           <span className="text-base">⚠️</span>
           <div>
@@ -238,7 +257,7 @@ export default function ScanResultPanel({
       </div>
 
       {/* Recommended Treatment & Tank Advisory */}
-      {!isNoPlant && result.treatment && (
+      {!isNoPlant && !isUnsupported && result.treatment && (
         <div className={`p-5 rounded-xl border space-y-3 ${
           result.treatment.category === 'Healthy'
             ? 'bg-green-950/20 border-green-800/40'
@@ -710,7 +729,7 @@ export default function ScanResultPanel({
       </div>
 
       {/* Economic Cost Savings (₹) & Farmer Prescription Slip (Bottom of Scan Result) */}
-      {!isNoPlant && (() => {
+      {!isNoPlant && !isUnsupported && (() => {
         const isInsecticide = result.tank_id === 'TANK_B';
         const blanketCostInr = isInsecticide ? 1600 : 1450;
         const zones = nozzleGrid?.zones || {};

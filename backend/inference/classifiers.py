@@ -7,6 +7,7 @@ and graceful mock inference fallback if weights are not yet trained.
 import gc
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -236,6 +237,8 @@ class ModelManager:
         self.has_real_weights = False
         self.last_inferred_crop = None
         self.last_inferred_crop_conf = None
+        self.last_is_unsupported = False
+        self.last_normalized_entropy = 0.0
         self.class_to_idx = dict(_CLASS_TO_IDX)
         self.idx_to_class = dict(_IDX_TO_CLASS)
 
@@ -378,6 +381,8 @@ class ModelManager:
         forced_crop = target_crop.strip().lower() if target_crop else ""
         if forced_crop not in ("cotton", "sorghum"):
             forced_crop = ""
+        self.last_is_unsupported = False
+        self.last_normalized_entropy = 0.0
         available_diseases = CLASS_MAPPINGS["diseases"].get(forced_crop or crop_name, ["healthy"])
         if self.disease_model is not None:
             tensor = self._preprocess(image_bgr, use_roi=True).unsqueeze(0).to(self.device)
@@ -400,22 +405,32 @@ class ModelManager:
                     confidence = float(probs[idx])
                     full_label = self.idx_to_class.get(idx, f"{active_crop}__healthy")
                 else:
-                    # Single-model mode: aggregate probabilities per crop first so 7 Cotton classes
-                    # cannot outvote 6 Sorghum classes by single-class plurality alone.
+                    # Single-model Auto-Detect mode: compute OOD confidence & normalized entropy
                     probs = torch.softmax(logits, dim=1).squeeze().detach().cpu().numpy()
+                    num_classes = len(probs)
+                    entropy = -sum(float(p) * math.log(float(p) + 1e-12) for p in probs)
+                    norm_entropy = entropy / math.log(max(2, num_classes))
+                    self.last_normalized_entropy = round(norm_entropy, 4)
+
                     crop_scores: Dict[str, float] = {}
                     for i, lbl in self.idx_to_class.items():
                         c_key = lbl.split("__", 1)[0] if "__" in lbl else "cotton"
                         crop_scores[c_key] = crop_scores.get(c_key, 0.0) + float(probs[i])
 
                     winning_crop = max(crop_scores, key=crop_scores.get) if crop_scores else "cotton"
-                    winning_crop_conf = float(crop_scores.get(winning_crop, 0.0))
                     win_indices = [
                         i for i, lbl in self.idx_to_class.items()
                         if lbl.startswith(f"{winning_crop}__")
                     ]
                     idx = max(win_indices, key=lambda i: float(probs[i])) if win_indices else int(np.argmax(probs))
                     confidence = float(probs[idx])
+
+                    if confidence < 0.85 or norm_entropy > 0.45:
+                        self.last_is_unsupported = True
+                        self.last_inferred_crop = "unsupported"
+                        self.last_inferred_crop_conf = confidence
+                        return "unsupported_crop", confidence
+
                     full_label = self.idx_to_class.get(idx, f"{winning_crop}__healthy")
 
             if "__" in full_label:

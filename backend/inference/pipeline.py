@@ -102,6 +102,58 @@ class SprayBotPipeline:
                 )
             else:
                 disease_name, disease_conf = self.model_mgr.predict_disease(image_bgr, "")
+
+            if disease_name == "unsupported_crop" or getattr(self.model_mgr, "last_is_unsupported", False):
+                overlay_b64 = self._encode_image_b64(image_bgr)
+                plant_mask_b64 = self._encode_image_b64(cv2.cvtColor(plant_mask, cv2.COLOR_GRAY2BGR))
+                del plant_mask
+                gc.collect()
+                return {
+                    "status": "UNSUPPORTED_CROP",
+                    "message": "Unsupported crop detected. SprayBot currently supports Cotton (कापूस) and Sorghum (ज्वारी) leaves only.",
+                    "stage": 3,
+                    "plant_detected": True,
+                    "is_unsupported_crop": True,
+                    "framing_warning": True,
+                    "leaf_coverage_pct": plant_area_pct,
+                    "plant_area_pct": plant_area_pct,
+                    "crop": "Unsupported / Unknown Crop",
+                    "crop_label": "Unsupported / Unknown Crop",
+                    "crop_confidence": round(float(disease_conf), 2),
+                    "disease": "Not Cotton or Sorghum",
+                    "disease_label": "Not Cotton or Sorghum",
+                    "disease_confidence": round(float(disease_conf), 2),
+                    "confidence": round(float(disease_conf), 2),
+                    "affected_area_pct": 0.0,
+                    "infected_area_pct": 0.0,
+                    "severity": "NONE",
+                    "spray_active": False,
+                    "spray_decision": "OFF",
+                    "nozzle_status": "CLOSED",
+                    "spray_duration_sec": 0.0,
+                    "spray_duration_ms": 0,
+                    "spray_volume_ml": 0.0,
+                    "chemical_volume_ml": 0.0,
+                    "pump_flow_rate_ml_s": 0.0,
+                    "tank": "NONE",
+                    "tank_id": "NONE",
+                    "nozzle_grid": {
+                        "mask": "000",
+                        "zones": {"left": False, "center": False, "right": False},
+                        "densities_pct": {"left": 0.0, "center": 0.0, "right": 0.0},
+                    },
+                    "treatment": {
+                        "category": "Unsupported Crop",
+                        "chemical": "No chemical spray recommended.",
+                        "action_note": (
+                            "SprayBot currently supports Cotton (कापूस) and Sorghum (ज्वारी) leaves only. "
+                            "Please scan a Cotton or Sorghum leaf."
+                        ),
+                    },
+                    "overlay_b64": overlay_b64,
+                    "plant_mask_b64": plant_mask_b64,
+                }
+
             crop_name = getattr(self.model_mgr, "last_inferred_crop", None) or forced_crop or "cotton"
             crop_conf = getattr(self.model_mgr, "last_inferred_crop_conf", None)
             if crop_conf is None:
@@ -229,7 +281,9 @@ class SprayBotPipeline:
             "message": "Analysis completed successfully.",
             "stage": 6,
             "plant_detected": True,
+            "is_unsupported_crop": False,
             "framing_warning": framing_warning,
+            "spray_active": calc["spray_decision"] == "ON",
             "leaf_coverage_pct": plant_area_pct,
             "plant_area_pct": plant_area_pct,
             "crop": crop_name,

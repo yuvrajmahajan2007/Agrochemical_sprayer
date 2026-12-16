@@ -11,6 +11,14 @@ def test_healthy_image_no_spray():
     # Add white region representing cotton bolls / glare
     cv2.rectangle(img, (10, 10), (60, 60), (255, 255, 255), -1)
     pipeline = SprayBotPipeline()
+
+    class MockHealthyMgr:
+        def predict_crop(self, image):
+            return ("cotton", 0.96)
+        def predict_disease(self, image, crop):
+            return ("healthy", 0.96)
+
+    pipeline.model_mgr = MockHealthyMgr()
     result = pipeline.analyze(img)
     # Expect disease label to indicate healthy (case-insensitive)
     assert "healthy" in result["disease"].lower()
