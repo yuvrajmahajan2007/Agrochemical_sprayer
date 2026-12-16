@@ -42,7 +42,11 @@ DURATION_LOW: float = 1.5
 DURATION_MEDIUM: float = 3.0
 DURATION_HIGH: float = 5.0
 
-# Auth & Session Security
-SECRET_KEY: str = os.getenv("SPRAYBOT_SECRET_KEY", "spraybot-agritech-precision-secret-key-2026")
+# Auth & Session Security (deterministic fallback so tokens survive restarts)
+SECRET_KEY: str = (
+    os.getenv("SECRET_KEY")
+    or os.getenv("SPRAYBOT_SECRET_KEY")
+    or "spraybot-persistent-secret-2026"
+)
 ALGORITHM: str = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7-day token

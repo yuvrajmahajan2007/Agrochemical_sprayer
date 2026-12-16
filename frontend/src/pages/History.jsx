@@ -8,10 +8,8 @@ export default function History() {
 
   useEffect(() => {
     const token = localStorage.getItem('spraybot_token');
-    if (!token) return;
-    apiFetch('/api/history', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    apiFetch('/api/history', { headers })
       .then((data) => setHistory(data.history || []))
       .catch((err) => console.error('History load failed:', err));
   }, []);

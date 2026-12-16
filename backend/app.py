@@ -332,36 +332,91 @@ def analyze_image():
 
 
 @app.route("/api/analytics", methods=["GET"])
-@login_required
 def get_analytics():
-    """Return flattened analytics metrics for the Dashboard page."""
-    resp, code = get_protected_dashboard_data()
-    data = resp.get_json()
-    return jsonify(data.get("metrics", {})), code
-
-
-@app.route("/api/history", methods=["GET"])
-@login_required
-def get_history():
-    """Return recent scan history rows for the authenticated user."""
+    """Return flattened analytics metrics for the Dashboard page (graceful guest fallback)."""
     user_id = get_current_user_id()
     user_obj = get_user_by_id(user_id) if user_id else None
     username = (user_obj["username"] if user_obj else session.get("username") or "").strip().lower()
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    if user_id:
+        where_clause = "WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)"
+        params = (user_id, username)
+    else:
+        where_clause = ""
+        params = ()
+
+    cursor.execute(f"SELECT COUNT(*) as total FROM scan_history {where_clause}", params)
+    total_scans = cursor.fetchone()["total"]
+
+    and_prefix = "AND" if where_clause else "WHERE"
     cursor.execute(
-        """
-        SELECT id, timestamp, crop_label AS crop, disease_label AS disease,
-               ai_confidence, affected_area_pct, severity, spray_decision,
-               spray_quantity_ml AS spray_volume_ml, chemical
-        FROM scan_history
-        WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)
-        ORDER BY id DESC
-        LIMIT 50
-        """,
-        (user_id, username),
+        f"SELECT COUNT(*) as diseased FROM scan_history {where_clause} {and_prefix} spray_decision = 'ON'",
+        params,
     )
+    diseased_scans = cursor.fetchone()["diseased"]
+
+    cursor.execute(
+        f"SELECT SUM(spray_quantity_ml) as total_volume FROM scan_history {where_clause}",
+        params,
+    )
+    row_vol = cursor.fetchone()
+    total_volume_used = row_vol["total_volume"] or 0.0
+    conn.close()
+
+    blanket_volume_baseline = total_scans * 75.0
+    chemical_saved_ml = max(0.0, blanket_volume_baseline - total_volume_used)
+    savings_pct = (
+        round((chemical_saved_ml / blanket_volume_baseline) * 100.0, 1)
+        if blanket_volume_baseline > 0
+        else 0.0
+    )
+
+    return jsonify({
+        "total_scans": total_scans,
+        "diseased_scans": diseased_scans,
+        "healthy_scans": total_scans - diseased_scans,
+        "total_spray_volume_ml": round(total_volume_used, 1),
+        "blanket_spray_volume_ml": round(blanket_volume_baseline, 1),
+        "chemical_saved_ml": round(chemical_saved_ml, 1),
+        "chemical_savings_percentage": savings_pct,
+    }), 200
+
+
+@app.route("/api/history", methods=["GET"])
+def get_history():
+    """Return recent scan history rows (for authenticated user or recent guest scans)."""
+    user_id = get_current_user_id()
+    user_obj = get_user_by_id(user_id) if user_id else None
+    username = (user_obj["username"] if user_obj else session.get("username") or "").strip().lower()
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if user_id:
+        cursor.execute(
+            """
+            SELECT id, timestamp, crop_label AS crop, disease_label AS disease,
+                   ai_confidence, affected_area_pct, severity, spray_decision,
+                   spray_quantity_ml AS spray_volume_ml, chemical
+            FROM scan_history
+            WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)
+            ORDER BY id DESC
+            LIMIT 50
+            """,
+            (user_id, username),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT id, timestamp, crop_label AS crop, disease_label AS disease,
+                   ai_confidence, affected_area_pct, severity, spray_decision,
+                   spray_quantity_ml AS spray_volume_ml, chemical
+            FROM scan_history
+            ORDER BY id DESC
+            LIMIT 50
+            """
+        )
     rows = []
     for r in cursor.fetchall():
         item = dict(r)

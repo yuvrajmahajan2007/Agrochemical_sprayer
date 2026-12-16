@@ -9,16 +9,12 @@ export default function Dashboard({ user, onStartScan }) {
 
   useEffect(() => {
     const token = localStorage.getItem('spraybot_token');
-    if (!token) return;
-    apiFetch('/api/analytics', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    apiFetch('/api/analytics', { headers })
       .then((data) => setAnalytics(data))
       .catch((err) => console.error('Analytics load failed:', err));
 
-    apiFetch('/api/history', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    apiFetch('/api/history', { headers })
       .then((data) => setHistory(data.history || []))
       .catch((err) => console.error('History load failed:', err));
   }, []);
