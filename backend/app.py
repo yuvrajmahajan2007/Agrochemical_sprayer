@@ -28,7 +28,7 @@ def _trim_memory():
         pass
 
 from backend.config import SECRET_KEY
-from backend.auth.security import init_db
+from backend.auth.security import init_db, get_user_by_id
 from backend.auth.routes import (
     auth_bp,
     get_current_user_id,
@@ -155,33 +155,38 @@ def healthcheck():
 def get_protected_dashboard_data():
     """Protected endpoint returning user scan metrics and system parameters."""
     user_id = get_current_user_id()
+    user_obj = get_user_by_id(user_id) if user_id else None
+    username = (user_obj["username"] if user_obj else session.get("username") or "").strip().lower()
 
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Query total scans
-    cursor.execute("SELECT COUNT(*) as total FROM scan_history WHERE user_id = ?", (user_id,))
+    # Query total scans (match user_id, username, or unauthenticated scans)
+    cursor.execute(
+        "SELECT COUNT(*) as total FROM scan_history WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)",
+        (user_id, username),
+    )
     total_scans = cursor.fetchone()["total"]
 
     # Query diseased sprays
     cursor.execute(
-        "SELECT COUNT(*) as diseased FROM scan_history WHERE user_id = ? AND spray_decision = 'ON'",
-        (user_id,)
+        "SELECT COUNT(*) as diseased FROM scan_history WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL) AND spray_decision = 'ON'",
+        (user_id, username),
     )
     diseased_scans = cursor.fetchone()["diseased"]
 
     # Query total chemical used
     cursor.execute(
-        "SELECT SUM(spray_quantity_ml) as total_volume FROM scan_history WHERE user_id = ?",
-        (user_id,)
+        "SELECT SUM(spray_quantity_ml) as total_volume FROM scan_history WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)",
+        (user_id, username),
     )
     row_vol = cursor.fetchone()
     total_volume_used = row_vol["total_volume"] or 0.0
 
     conn.close()
 
-    # Savings relative to 20mL blanket spray
-    blanket_volume_baseline = total_scans * 20.0
+    # Savings relative to 75mL blanket spray
+    blanket_volume_baseline = total_scans * 75.0
     chemical_saved_ml = max(0.0, blanket_volume_baseline - total_volume_used)
     savings_pct = (
         round((chemical_saved_ml / blanket_volume_baseline) * 100.0, 1)
@@ -192,7 +197,7 @@ def get_protected_dashboard_data():
     return jsonify({
         "status": "success",
         "user_id": user_id,
-        "username": session.get("username"),
+        "username": username or session.get("username"),
         "metrics": {
             "total_scans": total_scans,
             "diseased_scans": diseased_scans,
@@ -292,31 +297,36 @@ def analyze_image():
         hw_telemetry["esp32_packet"] = "$STANDBY,N0,PWM0,NONE,0ms,DRIFT0*CS"
     result["hardware"] = hw_telemetry
 
-    # Persist to scan_history if user session or bearer token is active
+    # Persist to scan_history (with explicit error logging; never fail silently)
     user_id = get_current_user_id()
+    user_obj = get_user_by_id(user_id) if user_id else None
+    username = (user_obj["username"] if user_obj else session.get("username") or "").strip().lower()
+    chemical_name = (result.get("treatment") or {}).get("chemical", "")
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("""
             INSERT INTO scan_history (
-                user_id, crop_label, disease_label, ai_confidence,
+                user_id, username, crop_label, disease_label, ai_confidence,
                 affected_area_pct, severity, spray_decision,
-                spray_quantity_ml
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                spray_quantity_ml, chemical
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             user_id,
-            result.get("crop", "None"),
-            result.get("disease", "None"),
+            username,
+            result.get("crop_label") or result.get("crop", "None"),
+            result.get("disease_label") or result.get("disease", "None"),
             result.get("confidence", 0.0),
             result.get("affected_area_pct", 0.0),
             result.get("severity", "N/A"),
             result.get("spray_decision", "OFF"),
             result.get("spray_volume_ml", 0.0),
+            chemical_name,
         ))
         conn.commit()
         conn.close()
     except Exception as e:
-        print(f"Warning: Failed to log scan to SQLite scan_history: {e}")
+        app.logger.exception("Failed to log scan to scan_history: %s", e)
 
     return jsonify(result), 200
 
@@ -335,21 +345,29 @@ def get_analytics():
 def get_history():
     """Return recent scan history rows for the authenticated user."""
     user_id = get_current_user_id()
+    user_obj = get_user_by_id(user_id) if user_id else None
+    username = (user_obj["username"] if user_obj else session.get("username") or "").strip().lower()
+
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
         """
         SELECT id, timestamp, crop_label AS crop, disease_label AS disease,
                ai_confidence, affected_area_pct, severity, spray_decision,
-               spray_quantity_ml AS spray_volume_ml
+               spray_quantity_ml AS spray_volume_ml, chemical
         FROM scan_history
-        WHERE user_id = ?
+        WHERE (user_id = ? OR LOWER(username) = ? OR user_id IS NULL)
         ORDER BY id DESC
         LIMIT 50
         """,
-        (user_id,),
+        (user_id, username),
     )
-    rows = [dict(r) for r in cursor.fetchall()]
+    rows = []
+    for r in cursor.fetchall():
+        item = dict(r)
+        if item.get("timestamp") is not None:
+            item["timestamp"] = str(item["timestamp"])
+        rows.append(item)
     conn.close()
     return jsonify({"history": rows}), 200
 

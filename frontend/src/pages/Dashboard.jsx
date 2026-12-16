@@ -35,7 +35,7 @@ export default function Dashboard({ user, onStartScan }) {
             Welcome back, {user?.full_name || user?.username}!
           </h1>
           <p className="text-slate-300 text-sm mt-2">
-            SprayBot is ready for autonomous targeted spraying across Cotton, Sorghum, Pearl Millet, Wheat, and Soybean.
+            SprayBot is ready for autonomous targeted spraying across Cotton (कापूस) and Sorghum (ज्वारी).
           </p>
           <div className="mt-6 flex items-center gap-4">
             <button

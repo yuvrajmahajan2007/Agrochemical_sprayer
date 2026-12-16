@@ -28,6 +28,7 @@ def init_db():
             CREATE TABLE IF NOT EXISTS scan_history (
                 id SERIAL PRIMARY KEY,
                 user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+                username TEXT DEFAULT '',
                 crop_label TEXT,
                 disease_label TEXT,
                 ai_confidence REAL,
@@ -35,9 +36,12 @@ def init_db():
                 severity TEXT,
                 spray_decision TEXT,
                 spray_quantity_ml REAL,
+                chemical TEXT DEFAULT '',
                 timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         """)
+        cursor.execute("ALTER TABLE scan_history ADD COLUMN IF NOT EXISTS username TEXT DEFAULT '';")
+        cursor.execute("ALTER TABLE scan_history ADD COLUMN IF NOT EXISTS chemical TEXT DEFAULT '';")
     else:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS users (
@@ -57,6 +61,7 @@ def init_db():
             CREATE TABLE IF NOT EXISTS scan_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER,
+                username TEXT DEFAULT '',
                 crop_label TEXT,
                 disease_label TEXT,
                 ai_confidence REAL,
@@ -64,10 +69,19 @@ def init_db():
                 severity TEXT,
                 spray_decision TEXT,
                 spray_quantity_ml REAL,
+                chemical TEXT DEFAULT '',
                 timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
             );
         """)
+        for col_sql in (
+            "ALTER TABLE scan_history ADD COLUMN username TEXT DEFAULT '';",
+            "ALTER TABLE scan_history ADD COLUMN chemical TEXT DEFAULT '';",
+        ):
+            try:
+                cursor.execute(col_sql)
+            except Exception:
+                pass
 
     conn.commit()
     conn.close()
