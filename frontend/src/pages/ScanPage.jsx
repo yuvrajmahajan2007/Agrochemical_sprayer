@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
+import FieldSatelliteMap from '../components/FieldSatelliteMap.jsx';
 import { API_BASE, apiFetch } from '../api.js';
 
 export default function ScanPage() {
@@ -19,6 +20,7 @@ export default function ScanPage() {
   const [backendReady, setBackendReady] = useState(false);
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
+  const [flyNonce, setFlyNonce] = useState(0);
 
   // HC-SR04 Ultrasonic Canopy Height & Wind Sensor Fusion state
   const [windSpeedKmh, setWindSpeedKmh] = useState(6.0);
@@ -690,66 +692,14 @@ export default function ScanPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Lightweight SVG Coordinate Grid Map */}
-          <div className="lg:col-span-7 bg-slate-900 border border-slate-700/70 rounded-xl p-4">
-            <svg viewBox="0 0 400 220" className="w-full h-56 rounded-lg bg-slate-950/80">
-              {/* Field grid lines */}
-              {[40, 80, 120, 160, 200, 240, 280, 320, 360].map((x) => (
-                <line key={`vx-${x}`} x1={x} y1="0" x2={x} y2="220" stroke="#1e293b" strokeWidth="1" />
-              ))}
-              {[44, 88, 132, 176].map((y) => (
-                <line key={`hy-${y}`} x1="0" y1={y} x2="400" y2={y} stroke="#1e293b" strokeWidth="1" />
-              ))}
-
-              {fieldScans.length === 0 ? (
-                <text x="200" y="114" textAnchor="middle" fill="#64748b" fontSize="12">
-                  Run a scan to plot geotagged field pins
-                </text>
-              ) : (
-                fieldScans.map((pin, idx) => {
-                  const lats = fieldScans.map((s) => s.lat);
-                  const lons = fieldScans.map((s) => s.lon);
-                  const minLat = Math.min(...lats);
-                  const maxLat = Math.max(...lats);
-                  const minLon = Math.min(...lons);
-                  const maxLon = Math.max(...lons);
-
-                  // Deterministic offset when multiple scans share identical GPS coordinates
-                  const jitterX = ((idx * 37) % 90) - 45;
-                  const jitterY = ((idx * 53) % 70) - 35;
-
-                  const x =
-                    maxLon - minLon > 0.0002
-                      ? 40 + ((pin.lon - minLon) / (maxLon - minLon)) * 320
-                      : 200 + jitterX;
-                  const y =
-                    maxLat - minLat > 0.0002
-                      ? 180 - ((pin.lat - minLat) / (maxLat - minLat)) * 140
-                      : 110 + jitterY;
-
-                  const fill =
-                    pin.severity === 'HEALTHY'
-                      ? '#22c55e'
-                      : pin.severity === 'HIGH'
-                      ? '#ef4444'
-                      : '#f59e0b';
-                  const isSel = selectedPinId === pin.id;
-
-                  return (
-                    <g
-                      key={pin.id}
-                      onClick={() => setSelectedPinId(pin.id)}
-                      className="cursor-pointer"
-                    >
-                      {isSel && (
-                        <circle cx={x} cy={y} r="13" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeDasharray="3 2" />
-                      )}
-                      <circle cx={x} cy={y} r="7" fill={fill} stroke="#0f172a" strokeWidth="2" />
-                    </g>
-                  );
-                })
-              )}
-            </svg>
+          {/* Interactive Satellite Map (Esri World Imagery + OSM Toggle) */}
+          <div className="lg:col-span-7">
+            <FieldSatelliteMap
+              scans={fieldScans}
+              selectedPinId={selectedPinId}
+              flyNonce={flyNonce}
+              onSelectPin={(id) => setSelectedPinId(id)}
+            />
           </div>
 
           {/* Compact Scan Ledger */}
@@ -769,7 +719,10 @@ export default function ScanPage() {
                 return (
                   <div
                     key={pin.id}
-                    onClick={() => setSelectedPinId(pin.id)}
+                    onClick={() => {
+                      setSelectedPinId(pin.id);
+                      setFlyNonce((n) => n + 1);
+                    }}
                     className={`p-3 rounded-xl border text-xs cursor-pointer transition ${
                       selectedPinId === pin.id
                         ? 'bg-slate-900 border-green-500/60'
