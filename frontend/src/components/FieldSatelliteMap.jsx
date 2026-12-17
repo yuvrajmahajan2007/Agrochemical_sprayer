@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-const ESRI_SATELLITE_URL =
-  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const GOOGLE_HYBRID_URL =
+  'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}';
 const OSM_STREET_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 const MAHARASHTRA_CENTER = [19.75, 75.71];
@@ -52,9 +52,10 @@ export default function FieldSatelliteMap({
       attributionControl: true,
     });
 
-    const satelliteLayer = L.tileLayer(ESRI_SATELLITE_URL, {
-      maxZoom: 19,
-      attribution: 'Tiles &copy; Esri',
+    const satelliteLayer = L.tileLayer(GOOGLE_HYBRID_URL, {
+      maxNativeZoom: 20,
+      maxZoom: 21,
+      attribution: 'Map data &copy; Google',
     }).addTo(map);
 
     const markersGroup = L.layerGroup().addTo(map);
@@ -89,9 +90,10 @@ export default function FieldSatelliteMap({
 
     const nextLayer =
       layerMode === 'satellite'
-        ? L.tileLayer(ESRI_SATELLITE_URL, {
-            maxZoom: 19,
-            attribution: 'Tiles &copy; Esri',
+        ? L.tileLayer(GOOGLE_HYBRID_URL, {
+            maxNativeZoom: 20,
+            maxZoom: 21,
+            attribution: 'Map data &copy; Google',
           })
         : L.tileLayer(OSM_STREET_URL, {
             maxZoom: 19,
