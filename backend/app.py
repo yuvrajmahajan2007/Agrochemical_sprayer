@@ -37,7 +37,11 @@ from backend.auth.routes import (
 )
 from backend.database.models import get_db_connection
 from backend.inference.pipeline import SprayBotPipeline
-from backend.inference.gemini_vision import is_gemini_configured, run_gemini_analysis
+from backend.inference.gemini_vision import (
+    is_gemini_configured,
+    run_gemini_analysis,
+    sanitize_gemini_error,
+)
 from backend.hardware.pump_controller import PumpController
 from backend.advisory.weather_guard import check_weather_safety
 from backend.advisory.treatment_kb import get_tank_assignment
@@ -252,16 +256,37 @@ def analyze_image():
     if target_crop not in ("cotton", "sorghum"):
         target_crop = None
 
+    allow_torch_fallback = os.environ.get("ALLOW_TORCH_FALLBACK", "false").strip().lower() == "true"
+
     # Primary: Zero-shot Gemini Vision VLM when GEMINI_API_KEY is configured
-    # Fallback: Local PyTorch ResNet-50 6-stage pipeline
+    # Fallback: PyTorch ResNet-50 ONLY when ALLOW_TORCH_FALLBACK=true (disabled by default to protect 512MB RAM)
     if is_gemini_configured():
         try:
             result = run_gemini_analysis(image_bgr)
         except Exception as e:
-            app.logger.exception("Gemini Vision failed, falling back to ResNet-50 pipeline: %s", e)
-            result = get_pipeline().analyze(image_bgr, target_crop=target_crop)
-    else:
+            safe_err = sanitize_gemini_error(e)
+            app.logger.error("Gemini Vision failed: %s", safe_err)
+            print(f"[GEMINI_ERROR] {safe_err}", flush=True)
+            if allow_torch_fallback:
+                result = get_pipeline().analyze(image_bgr, target_crop=target_crop)
+            else:
+                del file_bytes, np_arr, image_bgr
+                _trim_memory()
+                return jsonify({
+                    "error": f"Gemini Vision analysis failed: {safe_err}",
+                    "details": safe_err,
+                    "torch_fallback_enabled": False,
+                }), 502
+    elif allow_torch_fallback:
         result = get_pipeline().analyze(image_bgr, target_crop=target_crop)
+    else:
+        del file_bytes, np_arr, image_bgr
+        _trim_memory()
+        app.logger.error("GEMINI_API_KEY is not configured and ALLOW_TORCH_FALLBACK is false.")
+        return jsonify({
+            "error": "GEMINI_API_KEY is not configured on the server and PyTorch fallback is disabled to protect 512MB cloud RAM.",
+            "torch_fallback_enabled": False,
+        }), 503
 
     # Free raw upload buffers promptly & trim glibc arenas to keep RSS < 420 MB
     del file_bytes, np_arr, image_bgr

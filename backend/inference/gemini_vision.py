@@ -29,9 +29,23 @@ Analyze the uploaded image and return a strict JSON object with these exact fiel
 """
 
 
+def _get_gemini_api_key() -> str:
+    """Return configured Gemini API key from GEMINI_API_KEY (or GOOGLE_API_KEY)."""
+    return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+
+
 def is_gemini_configured() -> bool:
-    """Return True when GEMINI_API_KEY is present in the environment."""
-    return bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    """Return True when GEMINI_API_KEY (or GOOGLE_API_KEY) is present in the environment."""
+    return bool(_get_gemini_api_key())
+
+
+def sanitize_gemini_error(exc: Exception) -> str:
+    """Format an exception message while redacting any configured API key."""
+    msg = f"{type(exc).__name__}: {exc}"
+    api_key = _get_gemini_api_key()
+    if api_key and api_key in msg:
+        msg = msg.replace(api_key, "[REDACTED]")
+    return msg
 
 
 def _encode_image_b64(img_bgr: np.ndarray) -> str:
@@ -42,7 +56,7 @@ def _encode_image_b64(img_bgr: np.ndarray) -> str:
 
 def analyze_leaf_with_gemini(image_bgr: np.ndarray) -> Dict[str, Any]:
     """Send a BGR leaf image to gemini-2.5-flash and return structured JSON diagnosis."""
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = _get_gemini_api_key()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
 
@@ -110,6 +124,10 @@ def analyze_leaf_with_gemini(image_bgr: np.ndarray) -> Dict[str, Any]:
     raw_text = (response.text or "").strip()
     if not raw_text:
         raise RuntimeError("Empty response from Gemini Vision")
+    if raw_text.startswith("```"):
+        raw_text = raw_text.strip("`")
+        if raw_text.lower().startswith("json"):
+            raw_text = raw_text[4:].strip()
     return json.loads(raw_text)
 
 

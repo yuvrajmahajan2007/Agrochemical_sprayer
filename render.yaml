@@ -14,6 +14,8 @@ services:
         value: "3.11"
       - key: LOAD_CROP_CLASSIFIER
         value: "false"
+      - key: ALLOW_TORCH_FALLBACK
+        value: "false"
       - key: OMP_NUM_THREADS
         value: "1"
       - key: MKL_NUM_THREADS
