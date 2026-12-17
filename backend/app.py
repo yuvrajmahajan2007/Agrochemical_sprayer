@@ -37,6 +37,7 @@ from backend.auth.routes import (
 )
 from backend.database.models import get_db_connection
 from backend.inference.pipeline import SprayBotPipeline
+from backend.inference.gemini_vision import is_gemini_configured, run_gemini_analysis
 from backend.hardware.pump_controller import PumpController
 from backend.advisory.weather_guard import check_weather_safety
 from backend.advisory.treatment_kb import get_tank_assignment
@@ -101,10 +102,20 @@ init_db()
 # Register Authentication Blueprint
 app.register_blueprint(auth_bp)
 
-# Initialize 6-Stage AI Decision Pipeline & Virtual Hardware Controller
-pipeline = SprayBotPipeline()
+# Lazy-load PyTorch ResNet-50 pipeline only when Gemini Vision is unavailable
+pipeline = None
+
+
+def get_pipeline() -> SprayBotPipeline:
+    """Lazy-load PyTorch ResNet-50 pipeline only as fallback when GEMINI_API_KEY is unset."""
+    global pipeline
+    if pipeline is None:
+        pipeline = SprayBotPipeline()
+        _trim_memory()
+    return pipeline
+
+
 pump = PumpController()
-_trim_memory()
 
 
 def login_required(f):
@@ -241,8 +252,16 @@ def analyze_image():
     if target_crop not in ("cotton", "sorghum"):
         target_crop = None
 
-    # Run 6-stage decision pipeline
-    result = pipeline.analyze(image_bgr, target_crop=target_crop)
+    # Primary: Zero-shot Gemini Vision VLM when GEMINI_API_KEY is configured
+    # Fallback: Local PyTorch ResNet-50 6-stage pipeline
+    if is_gemini_configured():
+        try:
+            result = run_gemini_analysis(image_bgr)
+        except Exception as e:
+            app.logger.exception("Gemini Vision failed, falling back to ResNet-50 pipeline: %s", e)
+            result = get_pipeline().analyze(image_bgr, target_crop=target_crop)
+    else:
+        result = get_pipeline().analyze(image_bgr, target_crop=target_crop)
 
     # Free raw upload buffers promptly & trim glibc arenas to keep RSS < 420 MB
     del file_bytes, np_arr, image_bgr
@@ -263,8 +282,14 @@ def analyze_image():
 
     if result["weather_lockout"] and result.get("spray_decision") == "ON":
         result["spray_decision"] = "OFF"
+        result["spray_active"] = False
+        result["nozzle_status"] = "CLOSED"
         result["spray_volume_ml"] = 0.0
+        result["chemical_volume_ml"] = 0.0
+        result["volume_ml"] = 0.0
         result["spray_duration_sec"] = 0.0
+        result["spray_duration_ms"] = 0
+        result["valve_duration_ms"] = 0
         result["nozzle_grid"] = {
             "mask": "000",
             "zones": {"left": False, "center": False, "right": False},
@@ -274,10 +299,18 @@ def analyze_image():
         }
 
     # Dual-tank closed-loop routing
-    tank_info = get_tank_assignment(
-        result.get("disease", ""),
-        spray_decision=result.get("spray_decision", "OFF"),
-    )
+    if result.get("analysis_engine") == "gemini-2.5-flash" and result.get("spray_decision") == "ON" and result.get("tank_id") in ("TANK_A", "TANK_B"):
+        tank_info = {
+            "tank_id": result["tank_id"],
+            "tank_label": result.get("tank_label", "Tank A: Fungicide / Bactericide"),
+            "chemical_type": result.get("chemical_type", "Fungicide / Bactericide"),
+        }
+    else:
+        tank_info = get_tank_assignment(
+            result.get("disease", ""),
+            spray_decision=result.get("spray_decision", "OFF"),
+        )
+    result["tank"] = tank_info["tank_id"]
     result["tank_id"] = tank_info["tank_id"]
     result["tank_label"] = tank_info["tank_label"]
     result["chemical_type"] = tank_info["chemical_type"]

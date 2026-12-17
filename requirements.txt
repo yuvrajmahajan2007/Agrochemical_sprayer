@@ -25,3 +25,6 @@ pyserial>=3.5
 
 # HTTP client (for health checks / testing)
 requests>=2.31
+
+# Gemini Vision VLM
+google-genai>=1.0.0
