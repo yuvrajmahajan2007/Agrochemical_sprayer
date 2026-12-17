@@ -1,4 +1,4 @@
-"""Zero-Shot Any-Plant Vision Analyzer using Google Gemini Vision (gemini-2.5-flash)."""
+"""Zero-Shot Any-Plant Vision Analyzer using Google Gemini Vision (gemini-3.5-flash-lite)."""
 
 import base64
 import gc
@@ -55,7 +55,7 @@ def _encode_image_b64(img_bgr: np.ndarray) -> str:
 
 
 def analyze_leaf_with_gemini(image_bgr: np.ndarray) -> Dict[str, Any]:
-    """Send a BGR leaf image to gemini-2.5-flash and return structured JSON diagnosis."""
+    """Send a BGR leaf image to gemini-3.5-flash-lite and return structured JSON diagnosis."""
     api_key = _get_gemini_api_key()
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY is not configured")
@@ -109,7 +109,7 @@ def analyze_leaf_with_gemini(image_bgr: np.ndarray) -> Dict[str, Any]:
 
     client = genai.Client(api_key=api_key)
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=[
             types.Part.from_bytes(data=buf.tobytes(), mime_type="image/jpeg"),
             _GEMINI_PROMPT,
@@ -280,7 +280,7 @@ def run_gemini_analysis(image_bgr: np.ndarray) -> Dict[str, Any]:
                 "chemical": "No chemical spray required",
                 "action_note": guidance_msg,
             },
-            "analysis_engine": "gemini-2.5-flash",
+            "analysis_engine": "gemini-3.5-flash-lite",
             "overlay_b64": overlay_b64,
             "plant_mask_b64": plant_mask_b64,
         }
@@ -383,7 +383,7 @@ def run_gemini_analysis(image_bgr: np.ndarray) -> Dict[str, Any]:
         "nozzle_grid": nozzle_grid,
         "treatment": treatment,
         "treatment_advice": treatment_advice,
-        "analysis_engine": "gemini-2.5-flash",
+        "analysis_engine": "gemini-3.5-flash-lite",
         "overlay_b64": overlay_b64,
         "plant_mask_b64": plant_mask_b64,
     }

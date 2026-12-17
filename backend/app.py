@@ -324,7 +324,7 @@ def analyze_image():
         }
 
     # Dual-tank closed-loop routing
-    if result.get("analysis_engine") == "gemini-2.5-flash" and result.get("spray_decision") == "ON" and result.get("tank_id") in ("TANK_A", "TANK_B"):
+    if result.get("analysis_engine") == "gemini-3.5-flash-lite" and result.get("spray_decision") == "ON" and result.get("tank_id") in ("TANK_A", "TANK_B"):
         tank_info = {
             "tank_id": result["tank_id"],
             "tank_label": result.get("tank_label", "Tank A: Fungicide / Bactericide"),
