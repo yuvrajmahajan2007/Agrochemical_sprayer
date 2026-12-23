@@ -164,6 +164,35 @@ export function stopVoiceSpeech() {
   }
 }
 
+export function speakOfflineQueued(voiceLang = getStoredVoiceLang(), muted = getStoredVoiceMuted()) {
+  if (muted || typeof window === 'undefined' || !window.speechSynthesis) {
+    return false;
+  }
+  let text = 'Offline mode: scan saved locally and will sync when internet returns.';
+  if (voiceLang === 'mr-IN') {
+    text = 'ऑफलाइन मोड: स्कॅन स्थानिकरीत्या जतन केला आहे आणि इंटरनेट आल्यावर सिंक होईल.';
+  } else if (voiceLang === 'hi-IN') {
+    text = 'ऑफलाइन मोड: स्कैन स्थानीय रूप से सहेजा गया है और इंटरनेट आने पर सिंक होगा।';
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voices = window.speechSynthesis.getVoices() || [];
+  const prefix = voiceLang.slice(0, 2).toLowerCase();
+  const matchedVoice =
+    voices.find((v) => v.lang && v.lang.toLowerCase() === voiceLang.toLowerCase()) ||
+    voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) ||
+    (prefix === 'mr' ? voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('hi')) : null);
+  if (matchedVoice) {
+    utterance.voice = matchedVoice;
+    utterance.lang = matchedVoice.lang;
+  } else {
+    utterance.lang = voiceLang;
+  }
+  utterance.rate = 0.95;
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
+
 export function speakScanSummary(
   result,
   voiceLang = 'mr-IN',

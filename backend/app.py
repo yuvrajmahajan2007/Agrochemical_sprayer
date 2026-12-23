@@ -485,6 +485,107 @@ def get_history():
     return jsonify({"history": rows}), 200
 
 
+@app.route("/api/edge/ingest", methods=["POST"])
+def edge_ingest():
+    """Lightweight ingestion endpoint for ESP32-CAM / Raspberry Pi edge field nodes."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Request body must be valid JSON."}), 400
+
+    device_id = str(payload.get("device_id") or "").strip()
+    if not device_id:
+        return jsonify({"error": "Missing required field: device_id"}), 400
+
+    try:
+        lat = float(payload["lat"]) if payload.get("lat") is not None else 18.677
+        lng = float(payload["lng"]) if payload.get("lng") is not None else 73.893
+        exg_ratio = float(payload.get("exg_ratio", 0.0))
+        infected_area_pct = float(payload.get("infected_area_pct", 0.0))
+        volume_ml = float(payload.get("volume_ml", 0.0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Numeric fields (lat, lng, exg_ratio, infected_area_pct, volume_ml) must be valid numbers."}), 400
+
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0):
+        return jsonify({"error": "lat must be in [-90, 90] and lng in [-180, 180]."}), 400
+    if not (0.0 <= infected_area_pct <= 100.0):
+        return jsonify({"error": "infected_area_pct must be between 0 and 100."}), 400
+    if volume_ml < 0.0:
+        return jsonify({"error": "volume_ml must be non-negative."}), 400
+
+    crop = str(payload.get("crop") or "Unknown Crop").strip()
+    disease = str(payload.get("disease") or "Healthy").strip()
+    tank = str(payload.get("tank") or "NONE").strip().upper()
+    if tank not in ("TANK_A", "TANK_B", "NONE"):
+        tank = "NONE"
+
+    if disease.lower() == "healthy" or infected_area_pct <= 0.0:
+        severity = "HEALTHY"
+    elif infected_area_pct >= 45.0:
+        severity = "HIGH"
+    elif infected_area_pct >= 15.0:
+        severity = "MEDIUM"
+    else:
+        severity = "LOW"
+
+    spray_decision = "ON" if volume_ml > 0.0 and severity != "HEALTHY" else "OFF"
+    chemical_label = (
+        "Tank A: Fungicide / Bactericide"
+        if tank == "TANK_A"
+        else "Tank B: Insecticide / Vector Control"
+        if tank == "TANK_B"
+        else "No chemical spray required"
+    )
+    user_id = get_current_user_id()
+    username = f"edge:{device_id.lower()}"
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO scan_history (
+                user_id, username, crop_label, disease_label, ai_confidence,
+                affected_area_pct, severity, spray_decision,
+                spray_quantity_ml, chemical
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                username,
+                crop,
+                disease,
+                round(max(0.0, min(1.0, float(payload.get("confidence", 0.85)))), 2),
+                round(infected_area_pct, 2),
+                severity,
+                spray_decision,
+                round(volume_ml, 2),
+                chemical_label,
+            ),
+        )
+        scan_id = getattr(cursor, "lastrowid", None)
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        app.logger.exception("Failed to ingest edge scan from %s: %s", device_id, e)
+        return jsonify({"error": f"Database error while ingesting edge scan: {e}"}), 500
+
+    return jsonify({
+        "status": "ingested",
+        "scan_id": scan_id,
+        "device_id": device_id,
+        "lat": lat,
+        "lng": lng,
+        "exg_ratio": round(exg_ratio, 3),
+        "crop": crop,
+        "disease": disease,
+        "infected_area_pct": round(infected_area_pct, 2),
+        "severity": severity,
+        "spray_decision": spray_decision,
+        "tank": tank,
+        "volume_ml": round(volume_ml, 2),
+    }), 201
+
+
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True)

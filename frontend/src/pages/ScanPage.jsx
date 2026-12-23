@@ -5,6 +5,14 @@ import FieldSatelliteMap from '../components/FieldSatelliteMap.jsx';
 import SavingsImpactCard from '../components/SavingsImpactCard.jsx';
 import { API_BASE, apiFetch } from '../api.js';
 import { fetchLiveWeather } from '../utils/weatherService.js';
+import {
+  computeClientExg,
+  dataUrlToFile,
+  enqueueOfflineScan,
+  getOfflineQueue,
+  removeOfflineScan,
+} from '../utils/offlineQueue.js';
+import { speakOfflineQueued } from '../utils/voiceAssistant.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -31,6 +39,119 @@ export default function ScanPage() {
   const [liveWeather, setLiveWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [manualWindOverride, setManualWindOverride] = useState(false);
+
+  // Edge Offline Mode & Auto-Sync Queue state
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineQueue, setOfflineQueue] = useState(() => getOfflineQueue());
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [offlineNotice, setOfflineNotice] = useState(null);
+
+  const applyServerResultToLedger = useCallback(
+    (data, fallbackLat = 18.677, fallbackLon = 73.893) => {
+      if (!data || data.status === 'REJECTED_NO_PLANT') return;
+      const usedMl = Number(data.spray_volume_ml || 0);
+      const activeTank = data.tank_id;
+      if (data.spray_decision === 'ON' && (activeTank === 'TANK_A' || activeTank === 'TANK_B')) {
+        setTankLevels((prev) => {
+          const defaultVol = activeTank === 'TANK_A' ? 4400 : 4700;
+          const next = {
+            ...prev,
+            [activeTank]: Math.max(0, Number(((prev[activeTank] ?? defaultVol) - usedMl).toFixed(1))),
+          };
+          localStorage.setItem('spraybot_tank_levels_5l', JSON.stringify(next));
+          return next;
+        });
+      }
+
+      const savedThisScan = Math.max(0, 75.0 - usedMl);
+      setTotalSavedMl((prev) => {
+        const next = Number((prev + savedThisScan).toFixed(1));
+        localStorage.setItem('spraybot_chem_saved', String(next));
+        return next;
+      });
+
+      const entry = {
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        crop: data.crop_label || data.crop || 'Unknown',
+        disease: data.disease_label || data.disease || 'Unknown',
+        affected_area_pct: Number(data.affected_area_pct || 0),
+        severity: data.severity || 'N/A',
+        tank_id: data.tank_id || 'NONE',
+        spray_volume_ml: usedMl,
+        lat: Number(data.weather?.latitude ?? fallbackLat),
+        lon: Number(data.weather?.longitude ?? fallbackLon),
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      setFieldScans((prev) => {
+        const next = [entry, ...prev].slice(0, 30);
+        localStorage.setItem('spraybot_field_scans', JSON.stringify(next));
+        return next;
+      });
+      setSelectedPinId(entry.id);
+    },
+    []
+  );
+
+  const syncOfflineQueue = useCallback(async () => {
+    const pending = getOfflineQueue();
+    if (pending.length === 0 || syncingQueue || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return;
+    }
+    setSyncingQueue(true);
+    let syncedCount = 0;
+
+    try {
+      const token = localStorage.getItem('spraybot_token');
+      const headers = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      for (const item of [...pending].reverse()) {
+        if (!item.imageDataUrl) {
+          removeOfflineScan(item.id);
+          continue;
+        }
+        try {
+          const fileObj = dataUrlToFile(item.imageDataUrl, item.filename || 'offline_leaf.jpg');
+          const formData = new FormData();
+          formData.append('file', fileObj);
+          formData.append('lat', String(item.lat ?? 18.677));
+          formData.append('lon', String(item.lng ?? 73.893));
+
+          const data = await apiFetch('/api/analyze', { method: 'POST', headers, body: formData });
+          removeOfflineScan(item.id);
+          syncedCount++;
+          applyServerResultToLedger(data, item.lat, item.lng);
+        } catch {
+          // Stop on first transient network failure so remaining items stay queued
+          break;
+        }
+      }
+      setOfflineQueue(getOfflineQueue());
+      if (syncedCount > 0) {
+        setOfflineNotice(`Synced ${syncedCount} offline ${syncedCount === 1 ? 'scan' : 'scans'} to cloud AI.`);
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  }, [syncingQueue, applyServerResultToLedger]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueue();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncOfflineQueue]);
 
   const refreshLiveWeather = useCallback(
     async (latVal, lonVal) => {
@@ -254,11 +375,58 @@ export default function ScanPage() {
       img.src = objectUrl;
     });
 
+  const queueOfflineFallback = async (fileToAnalyze) => {
+    const exg = await computeClientExg(fileToAnalyze, 320);
+    const lat = Number(coords?.lat ?? 18.677);
+    const lng = Number(coords?.lon ?? 73.893);
+    const { item, queue } = enqueueOfflineScan({
+      lat,
+      lng,
+      exgRatio: exg.exgRatio,
+      plantCoveragePct: exg.plantCoveragePct,
+      estimatedStressPct: exg.estimatedStressPct,
+      crop: 'Pending Cloud VLM',
+      imageDataUrl: exg.imageDataUrl,
+      filename: fileToAnalyze.name || 'offline_leaf.jpg',
+    });
+    setOfflineQueue(queue);
+    setOfflineNotice(
+      `Offline mode: scan saved locally (ExG greenness: ${exg.plantCoveragePct}%, est. stress: ${exg.estimatedStressPct}%). Will auto-sync when internet returns.`
+    );
+    const localPin = {
+      id: Date.now(),
+      crop: 'Pending Sync',
+      disease: `Local ExG (${exg.plantCoveragePct}% green)`,
+      affected_area_pct: exg.estimatedStressPct,
+      severity: exg.estimatedStressPct >= 30 ? 'MEDIUM' : exg.estimatedStressPct > 0 ? 'LOW' : 'HEALTHY',
+      tank_id: 'NONE',
+      spray_volume_ml: 0,
+      lat,
+      lon: lng,
+      timestamp: item.displayTime,
+    };
+    setFieldScans((prev) => {
+      const next = [localPin, ...prev].slice(0, 30);
+      localStorage.setItem('spraybot_field_scans', JSON.stringify(next));
+      return next;
+    });
+    setSelectedPinId(localPin.id);
+    speakOfflineQueued();
+  };
+
   const analyzeFile = async (fileToAnalyze) => {
     if (!fileToAnalyze) return;
 
     setLoading(true);
     setLoadingText(null);
+    setOfflineNotice(null);
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await queueOfflineFallback(fileToAnalyze);
+      setLoading(false);
+      setLoadingText(null);
+      return;
+    }
 
     try {
       const compressedFile = await compressImageFile(fileToAnalyze, 800, 0.85);
@@ -287,50 +455,17 @@ export default function ScanPage() {
         setWindSpeedKmh(Number(data.weather.wind_speed_kmh));
       }
 
-      // Update Dual-Tank levels, cumulative chemical savings (vs 75 mL blanket baseline), & GPS map ledger
-      if (data && data.status !== 'REJECTED_NO_PLANT') {
-        const usedMl = Number(data.spray_volume_ml || 0);
-        const activeTank = data.tank_id;
-        if (data.spray_decision === 'ON' && (activeTank === 'TANK_A' || activeTank === 'TANK_B')) {
-          setTankLevels((prev) => {
-            const defaultVol = activeTank === 'TANK_A' ? 4400 : 4700;
-            const next = {
-              ...prev,
-              [activeTank]: Math.max(0, Number(((prev[activeTank] ?? defaultVol) - usedMl).toFixed(1))),
-            };
-            localStorage.setItem('spraybot_tank_levels_5l', JSON.stringify(next));
-            return next;
-          });
-        }
-
-        const savedThisScan = Math.max(0, 75.0 - usedMl);
-        setTotalSavedMl((prev) => {
-          const next = Number((prev + savedThisScan).toFixed(1));
-          localStorage.setItem('spraybot_chem_saved', String(next));
-          return next;
-        });
-
-        const entry = {
-          id: Date.now(),
-          crop: data.crop_label || data.crop || 'Unknown',
-          disease: data.disease_label || data.disease || 'Unknown',
-          affected_area_pct: Number(data.affected_area_pct || 0),
-          severity: data.severity || 'N/A',
-          tank_id: data.tank_id || 'NONE',
-          spray_volume_ml: usedMl,
-          lat: Number(data.weather?.latitude ?? coords?.lat ?? 18.677),
-          lon: Number(data.weather?.longitude ?? coords?.lon ?? 73.893),
-          timestamp: new Date().toLocaleTimeString(),
-        };
-        setFieldScans((prev) => {
-          const next = [entry, ...prev].slice(0, 30);
-          localStorage.setItem('spraybot_field_scans', JSON.stringify(next));
-          return next;
-        });
-        setSelectedPinId(entry.id);
-      }
+      // Update Dual-Tank levels, cumulative chemical savings, & GPS map ledger
+      applyServerResultToLedger(data, coords?.lat ?? 18.677, coords?.lon ?? 73.893);
     } catch (err) {
-      alert('Error analyzing image: ' + err.message);
+      const isNetworkErr =
+        err?.name === 'TypeError' ||
+        /failed to fetch|network|offline|abort/i.test(String(err?.message || ''));
+      if (isNetworkErr) {
+        await queueOfflineFallback(fileToAnalyze);
+      } else {
+        alert('Error analyzing image: ' + err.message);
+      }
     } finally {
       setLoading(false);
       setLoadingText(null);
@@ -427,11 +562,18 @@ export default function ScanPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <span className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
+            isOnline
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+              : 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+          }`}>
+            {isOnline ? '🟢 Online' : '🟠 Offline Mode — Local Queue Active'}
+          </span>
+          <span className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
             backendReady
               ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
               : 'bg-amber-500/15 border-amber-500/30 text-amber-300 animate-pulse'
           }`}>
-            {backendReady ? '🟢 Cloud ResNet-50 AI Online' : '⏳ Waking up AI engine...'}
+            {backendReady ? '🟢 Cloud AI Ready' : '⏳ Waking up AI engine...'}
           </span>
           <button
             type="button"
@@ -443,6 +585,34 @@ export default function ScanPage() {
           </button>
         </div>
       </div>
+
+      {/* Offline Queue / Pending Sync Banner */}
+      {(offlineQueue.length > 0 || offlineNotice) && (
+        <div className="bg-amber-500/15 border border-amber-500/40 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-amber-200">
+            <span>📡</span>
+            {offlineQueue.length > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-500/40 font-bold text-amber-100">
+                Pending Sync: {offlineQueue.length} {offlineQueue.length === 1 ? 'scan' : 'scans'}
+              </span>
+            )}
+            <span>
+              {offlineNotice ||
+                'Queued offline scans will automatically upload to cloud VLM when internet returns.'}
+            </span>
+          </div>
+          {offlineQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={syncOfflineQueue}
+              disabled={syncingQueue || !isOnline}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold transition"
+            >
+              {syncingQueue ? 'Syncing...' : 'Sync Now'}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Live Weather Guard Strip (Open-Meteo Free API) */}
       <div className="bg-slate-800/80 border border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
