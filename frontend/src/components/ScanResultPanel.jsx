@@ -1,6 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import { useI18n } from '../i18n/index.jsx';
+import {
+  VOICE_LANGUAGES,
+  getStoredVoiceLang,
+  setStoredVoiceLang,
+  getStoredVoiceMuted,
+  setStoredVoiceMuted,
+  speakScanSummary,
+  stopVoiceSpeech,
+} from '../utils/voiceAssistant.js';
 
 export default function ScanResultPanel({
   result,
@@ -84,43 +93,54 @@ export default function ScanResultPanel({
   const hw = result.hardware;
   const weather = result.weather;
   const nozzleGrid = result.nozzle_grid;
+  const isDriftLockout = Number(windSpeedKmh) > 15 || Number(canopyHeightCm) > 45;
 
-  const speakMarathiAdvisory = () => {
+  const [voiceLang, setVoiceLang] = useState(() => getStoredVoiceLang());
+  const [voiceMuted, setVoiceMuted] = useState(() => getStoredVoiceMuted());
+  const lastSpokenResultRef = useRef(null);
+
+  const handleVoiceLangChange = (code) => {
+    setVoiceLang(code);
+    setStoredVoiceLang(code);
+  };
+
+  const handleToggleMute = () => {
+    setVoiceMuted((prev) => {
+      const next = !prev;
+      setStoredVoiceMuted(next);
+      if (next) {
+        stopVoiceSpeech();
+      }
+      return next;
+    });
+  };
+
+  const handleReplayAudio = () => {
     if (typeof window === 'undefined' || !window.speechSynthesis) {
       alert('Speech synthesis is not supported in this browser.');
       return;
     }
-    window.speechSynthesis.cancel();
-
-    const cropMr =
-      result.crop === 'sorghum' ? 'ज्वारी' : result.crop === 'cotton' ? 'कापूस' : (result.crop_label || result.crop);
-    const diseaseText = result.disease_label || result.disease || 'अज्ञात';
-    const severityMap = {
-      HEALTHY: 'निरोगी',
-      LOW: 'सौम्य',
-      MEDIUM: 'मध्यम',
-      HIGH: 'तीव्र',
-    };
-    const severityMr = severityMap[result.severity] || result.severity;
-
-    let actionMr;
-    if (result.weather_lockout) {
-      actionMr = 'वाऱ्याचा वेग किंवा पावसाची शक्यता जास्त असल्यामुळे फवारणी तात्पुरती बंद ठेवली आहे.';
-    } else if (isSpraying) {
-      actionMr = `फवारणी चालू आहे. एकूण ${result.spray_volume_ml} मिली औषध फवारले जात आहे.`;
-    } else {
-      actionMr = 'पीक निरोगी आहे, फवारणीची आवश्यकता नाही.';
-    }
-
-    const sentence = `पीक: ${cropMr}. निदान: ${diseaseText}. तीव्रता: ${severityMr}. ${actionMr}`;
-    const utterance = new SpeechSynthesisUtterance(sentence);
-    const voices = window.speechSynthesis.getVoices();
-    const mrVoice = voices.find((v) => v.lang.startsWith('mr')) || voices.find((v) => v.lang.startsWith('hi'));
-    if (mrVoice) utterance.voice = mrVoice;
-    utterance.lang = mrVoice ? mrVoice.lang : 'mr-IN';
-    utterance.rate = 0.95;
-    window.speechSynthesis.speak(utterance);
+    speakScanSummary(result, voiceLang, {
+      force: true,
+      muted: false,
+      driftLockout: isDriftLockout,
+    });
   };
+
+  useEffect(() => {
+    if (!result || lastSpokenResultRef.current === result) return;
+    lastSpokenResultRef.current = result;
+    if (!voiceMuted) {
+      speakScanSummary(result, voiceLang, {
+        muted: voiceMuted,
+        driftLockout: isDriftLockout,
+      });
+    }
+  }, [result, voiceLang, voiceMuted, isDriftLockout]);
+
+  useEffect(() => {
+    return () => stopVoiceSpeech();
+  }, []);
 
   return (
     <div className="bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-xl space-y-6">
@@ -129,15 +149,55 @@ export default function ScanResultPanel({
           <h3 className="text-lg font-bold text-white">{t('results.heading')}</h3>
           <p className="text-xs text-slate-400 mt-0.5">{result.message}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Language Selector (Marathi / Hindi / English) */}
+          <div
+            className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-full p-0.5"
+            role="group"
+            aria-label="Voice Assistant Language"
+          >
+            {VOICE_LANGUAGES.map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                onClick={() => handleVoiceLangChange(item.code)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+                  voiceLang === item.code
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+                title={`${item.label} (${item.code})`}
+              >
+                {item.nativeLabel}
+              </button>
+            ))}
+          </div>
+
+          {/* Speaker / Mute Toggle */}
           <button
             type="button"
-            onClick={speakMarathiAdvisory}
+            onClick={handleToggleMute}
+            className={`px-2.5 py-1.5 rounded-full text-xs font-semibold border transition flex items-center gap-1 ${
+              voiceMuted
+                ? 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+            }`}
+            title={voiceMuted ? 'Voice alerts muted (click to unmute)' : 'Auto voice alerts ON (click to mute)'}
+          >
+            <span>{voiceMuted ? '🔇' : '🔊'}</span>
+            <span>{voiceMuted ? 'Muted' : 'Auto Voice'}</span>
+          </button>
+
+          {/* Replay Audio Button */}
+          <button
+            type="button"
+            onClick={handleReplayAudio}
             className="px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 transition flex items-center gap-1.5"
           >
-            <span>🔊</span>
-            <span>मराठी आवाज</span>
+            <span>🔁</span>
+            <span>Replay Audio</span>
           </button>
+
           <span className={`px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
             isSpraying ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' : 'bg-green-500/20 text-green-400 border border-green-500/30'
           }`}>
