@@ -164,6 +164,40 @@ export function stopVoiceSpeech() {
   }
 }
 
+export function speakText(
+  text,
+  voiceLang = getStoredVoiceLang(),
+  { muted = false, onEnd = null, rate = 0.95 } = {}
+) {
+  if (muted || !text || typeof window === 'undefined' || !window.speechSynthesis) {
+    if (typeof onEnd === 'function') onEnd();
+    return false;
+  }
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  const voices = window.speechSynthesis.getVoices() || [];
+  const targetLower = String(voiceLang || 'mr-IN').toLowerCase();
+  const prefix = targetLower.slice(0, 2);
+  const matchedVoice =
+    voices.find((v) => v.lang && v.lang.toLowerCase() === targetLower) ||
+    voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) ||
+    (prefix === 'mr' ? voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('hi')) : null);
+
+  if (matchedVoice) {
+    utterance.voice = matchedVoice;
+    utterance.lang = matchedVoice.lang;
+  } else {
+    utterance.lang = voiceLang || 'mr-IN';
+  }
+  utterance.rate = rate;
+  if (typeof onEnd === 'function') {
+    utterance.onend = onEnd;
+    utterance.onerror = onEnd;
+  }
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
+
 export function speakOfflineQueued(voiceLang = getStoredVoiceLang(), muted = getStoredVoiceMuted()) {
   if (muted || typeof window === 'undefined' || !window.speechSynthesis) {
     return false;

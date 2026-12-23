@@ -3,8 +3,10 @@ import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 import FieldSatelliteMap from '../components/FieldSatelliteMap.jsx';
 import SavingsImpactCard from '../components/SavingsImpactCard.jsx';
+import KrishnaOrb from '../components/KrishnaOrb.jsx';
 import { API_BASE, apiFetch } from '../api.js';
 import { fetchLiveWeather } from '../utils/weatherService.js';
+import { calculateSavings, getStoredSavingsConfig } from '../utils/savingsCalculator.js';
 import {
   computeClientExg,
   dataUrlToFile,
@@ -12,7 +14,7 @@ import {
   getOfflineQueue,
   removeOfflineScan,
 } from '../utils/offlineQueue.js';
-import { speakOfflineQueued } from '../utils/voiceAssistant.js';
+import { speakOfflineQueued, stopVoiceSpeech } from '../utils/voiceAssistant.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -47,6 +49,25 @@ export default function ScanPage() {
   const [offlineQueue, setOfflineQueue] = useState(() => getOfflineQueue());
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [offlineNotice, setOfflineNotice] = useState(null);
+
+  // Krishna Voice AI — Virtual ESP32 Rover Telemetry State
+  const [roverState, setRoverState] = useState({
+    drive: 'STOPPED',
+    spray: 'OFF',
+    patrol: false,
+    lastTx: '[TX] STANDBY',
+    serialLog: ['[SYS] Krishna ESP32 Rover Bridge ready'],
+  });
+
+  const logRoverTx = useCallback((cmd, patch = {}) => {
+    const line = `[TX] ${cmd} (${new Date().toLocaleTimeString()})`;
+    setRoverState((prev) => ({
+      ...prev,
+      ...patch,
+      lastTx: `[TX] ${cmd}`,
+      serialLog: [line, ...(prev.serialLog || [])].slice(0, 6),
+    }));
+  }, []);
 
   const applyServerResultToLedger = useCallback(
     (data, fallbackLat = 18.677, fallbackLon = 73.893) => {
@@ -1103,7 +1124,137 @@ export default function ScanPage() {
       </div>
 
       {/* Impact & Chemical Savings Dashboard Card */}
-      <SavingsImpactCard scans={fieldScans} />
+      <div id="savings-dashboard">
+        <SavingsImpactCard scans={fieldScans} />
+      </div>
+
+      {/* Krishna Virtual ESP32 Rover Serial Bridge */}
+      <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <span>🤖</span>
+              <span>Krishna ESP32 Rover Control &amp; Serial Telemetry</span>
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              Voice-commanded drive &amp; solenoid frames ready for Wi-Fi / MQTT hardware forwarding
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-cyan-300">
+              DRIVE: <strong>{roverState.drive}</strong>
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-lg border ${
+                roverState.spray === 'OFF'
+                  ? 'bg-slate-900 border-slate-700 text-slate-300'
+                  : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+              }`}
+            >
+              SPRAY: <strong>{roverState.spray}</strong>
+            </span>
+          </div>
+        </div>
+        <div className="bg-slate-950/90 border border-slate-700/70 rounded-xl p-3 font-mono text-[11px] text-emerald-300 space-y-1 max-h-28 overflow-y-auto">
+          {roverState.serialLog.map((line, i) => (
+            <div key={i} className={i === 0 ? 'text-cyan-300 font-semibold' : 'text-slate-400'}>
+              {line}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Floating Krishna Voice AI Co-Pilot Orb */}
+      <KrishnaOrb
+        context={{
+          latestScan: result
+            ? {
+                crop: result.crop_label || result.crop,
+                disease: result.disease_label || result.disease,
+                severity: result.severity,
+                infected_area_pct: result.affected_area_pct ?? result.infected_area_pct ?? 0,
+                spray_volume_ml: result.spray_volume_ml ?? result.volume_ml ?? 0,
+                tank_id: result.tank_id,
+              }
+            : null,
+          weather: liveWeather
+            ? {
+                windSpeedKmh: liveWeather.windSpeedKmh,
+                tempC: liveWeather.tempC,
+                humidityPct: liveWeather.humidityPct,
+                rainAlert: liveWeather.rainAlert,
+                hoursUntilRain: liveWeather.hoursUntilRain,
+              }
+            : { windSpeedKmh, rainAlert: false },
+          savings: calculateSavings(fieldScans, getStoredSavingsConfig()),
+          mapViewMode,
+          roverState: {
+            ...roverState,
+            windSpeedKmh,
+            canopyHeightCm,
+            driftLockout: Number(windSpeedKmh) > 15 || Number(canopyHeightCm) > 45,
+          },
+        }}
+        onAction={(action) => {
+          switch (action) {
+            case 'RUN_SCAN':
+              if (selectedFile) handleRunScan();
+              break;
+            case 'CHECK_WEATHER':
+              refreshLiveWeather(coords?.lat, coords?.lon);
+              break;
+            case 'CHECK_SAVINGS':
+              document.getElementById('savings-dashboard')?.scrollIntoView({ behavior: 'smooth' });
+              break;
+            case 'SHOW_HEATMAP':
+              setMapViewMode('heatmap');
+              break;
+            case 'SHOW_MARKERS':
+              setMapViewMode('markers');
+              break;
+            case 'SHOW_BOTH':
+              setMapViewMode('both');
+              break;
+            case 'CLEAR_MAP':
+              setFieldScans([]);
+              setSelectedPinId(null);
+              localStorage.removeItem('spraybot_field_scans');
+              break;
+            case 'STOP_SPEECH':
+              stopVoiceSpeech();
+              break;
+            case 'ROVER_FORWARD':
+              logRoverTx('DRIVE_FWD', { drive: 'FORWARD', patrol: false });
+              break;
+            case 'ROVER_BACK':
+              logRoverTx('DRIVE_REV', { drive: 'REVERSE', patrol: false });
+              break;
+            case 'ROVER_LEFT':
+              logRoverTx('TURN_LEFT', { drive: 'LEFT', patrol: false });
+              break;
+            case 'ROVER_RIGHT':
+              logRoverTx('TURN_RIGHT', { drive: 'RIGHT', patrol: false });
+              break;
+            case 'ROVER_STOP':
+              logRoverTx('EMERGENCY_STOP', { drive: 'STOPPED', spray: 'OFF', patrol: false });
+              break;
+            case 'SPRAY_TANK_A_ON':
+              logRoverTx('SPRAY_TANK_A_ON', { spray: 'TANK_A_ON' });
+              break;
+            case 'SPRAY_TANK_B_ON':
+              logRoverTx('SPRAY_TANK_B_ON', { spray: 'TANK_B_ON' });
+              break;
+            case 'SPRAY_OFF':
+              logRoverTx('SPRAY_OFF', { spray: 'OFF' });
+              break;
+            case 'AUTO_PATROL':
+              logRoverTx('AUTO_PATROL_ON', { drive: 'AUTO_PATROL', patrol: true });
+              break;
+            default:
+              break;
+          }
+        }}
+      />
     </div>
   );
 }
