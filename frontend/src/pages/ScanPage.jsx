@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 import FieldSatelliteMap from '../components/FieldSatelliteMap.jsx';
+import SavingsImpactCard from '../components/SavingsImpactCard.jsx';
 import { API_BASE, apiFetch } from '../api.js';
 import { fetchLiveWeather } from '../utils/weatherService.js';
 
@@ -930,6 +931,9 @@ export default function ScanPage() {
           </div>
         </div>
       </div>
+
+      {/* Impact & Chemical Savings Dashboard Card */}
+      <SavingsImpactCard scans={fieldScans} />
     </div>
   );
 }
