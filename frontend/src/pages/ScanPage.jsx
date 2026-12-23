@@ -22,6 +22,7 @@ export default function ScanPage() {
   const [desktopCamNotice, setDesktopCamNotice] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState(null);
   const [flyNonce, setFlyNonce] = useState(0);
+  const [mapViewMode, setMapViewMode] = useState('both'); // 'markers' | 'heatmap' | 'both'
 
   // HC-SR04 Ultrasonic Canopy Height & Wind Sensor Fusion state
   const [windSpeedKmh, setWindSpeedKmh] = useState(6.0);
@@ -787,32 +788,56 @@ export default function ScanPage() {
               <span>GPS Field Disease Map &amp; Scan Ledger</span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Geotagged leaf inspections plotted by severity (Green = Healthy, Amber = Low/Medium, Red = High)
+              Geotagged leaf inspections plotted by severity &amp; outbreak heat (Green = Healthy, Amber = Low/Medium, Red = High)
             </p>
           </div>
-          {fieldScans.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setFieldScans([]);
-                setSelectedPinId(null);
-                localStorage.removeItem('spraybot_field_scans');
-              }}
-              className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-slate-300 transition"
-            >
-              Clear Map
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Markers / Heatmap / Both Toggle */}
+            <div className="inline-flex items-center bg-slate-900 border border-slate-700 rounded-lg p-0.5 text-[11px] font-semibold">
+              {[
+                { id: 'markers', label: 'Markers' },
+                { id: 'heatmap', label: 'Heatmap' },
+                { id: 'both', label: 'Both' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMapViewMode(opt.id)}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    mapViewMode === opt.id
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {fieldScans.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFieldScans([]);
+                  setSelectedPinId(null);
+                  localStorage.removeItem('spraybot_field_scans');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs text-slate-300 transition"
+              >
+                Clear Map
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Interactive Satellite Map (Esri World Imagery + OSM Toggle) */}
+          {/* Interactive Satellite Map (Google Satellite Hybrid + OSM Toggle + Outbreak Heatmap) */}
           <div className="lg:col-span-7">
             <FieldSatelliteMap
               scans={fieldScans}
               selectedPinId={selectedPinId}
               flyNonce={flyNonce}
               onSelectPin={(id) => setSelectedPinId(id)}
+              viewMode={mapViewMode}
             />
           </div>
 
@@ -823,41 +848,84 @@ export default function ScanPage() {
                 No field pins recorded yet.
               </div>
             ) : (
-              fieldScans.map((pin) => {
-                const badgeClass =
-                  pin.severity === 'HEALTHY'
-                    ? 'bg-green-500/20 text-green-400'
-                    : pin.severity === 'HIGH'
-                    ? 'bg-rose-500/20 text-rose-400'
-                    : 'bg-amber-500/20 text-amber-300';
-                return (
-                  <div
-                    key={pin.id}
-                    onClick={() => {
-                      setSelectedPinId(pin.id);
-                      setFlyNonce((n) => n + 1);
-                    }}
-                    className={`p-3 rounded-xl border text-xs cursor-pointer transition ${
-                      selectedPinId === pin.id
-                        ? 'bg-slate-900 border-green-500/60'
-                        : 'bg-slate-900/50 border-slate-700/60 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">
-                        {pin.crop} — {pin.disease}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${badgeClass}`}>
-                        {pin.severity} ({pin.affected_area_pct}%)
-                      </span>
+              (() => {
+                // Compute disease progression by grouping same crop (case-insensitive) within ~0.005° (~500m)
+                const chronological = [...fieldScans].sort((a, b) => Number(a.id) - Number(b.id));
+                const progressionById = {};
+                chronological.forEach((cur, idx) => {
+                  const curCrop = (cur.crop || '').trim().toLowerCase();
+                  const curLng = typeof cur.lng === 'number' ? cur.lng : cur.lon;
+                  const curPct = Number(cur.infected_area_pct ?? cur.affected_area_pct ?? 0);
+                  for (let j = idx - 1; j >= 0; j--) {
+                    const prev = chronological[j];
+                    const prevCrop = (prev.crop || '').trim().toLowerCase();
+                    if (!curCrop || prevCrop !== curCrop) continue;
+                    const prevLng = typeof prev.lng === 'number' ? prev.lng : prev.lon;
+                    if (
+                      Math.abs(Number(cur.lat) - Number(prev.lat)) <= 0.005 &&
+                      Math.abs(Number(curLng) - Number(prevLng)) <= 0.005
+                    ) {
+                      const prevPct = Number(prev.infected_area_pct ?? prev.affected_area_pct ?? 0);
+                      progressionById[cur.id] = Number((curPct - prevPct).toFixed(1));
+                      break;
+                    }
+                  }
+                });
+
+                return fieldScans.map((pin) => {
+                  const badgeClass =
+                    pin.severity === 'HEALTHY'
+                      ? 'bg-green-500/20 text-green-400'
+                      : pin.severity === 'HIGH'
+                      ? 'bg-rose-500/20 text-rose-400'
+                      : 'bg-amber-500/20 text-amber-300';
+                  const delta = progressionById[pin.id];
+                  return (
+                    <div
+                      key={pin.id}
+                      onClick={() => {
+                        setSelectedPinId(pin.id);
+                        setFlyNonce((n) => n + 1);
+                      }}
+                      className={`p-3 rounded-xl border text-xs cursor-pointer transition ${
+                        selectedPinId === pin.id
+                          ? 'bg-slate-900 border-green-500/60'
+                          : 'bg-slate-900/50 border-slate-700/60 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">
+                          {pin.crop} — {pin.disease}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded font-bold text-[10px] ${badgeClass}`}>
+                          {pin.severity} ({pin.affected_area_pct}%)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400 mt-1 font-mono">
+                        <span>📍 {pin.lat.toFixed(3)}, {pin.lon.toFixed(3)}</span>
+                        <span>{pin.tank_id} · {pin.spray_volume_ml} mL · {pin.timestamp}</span>
+                      </div>
+                      {delta !== undefined && (
+                        <div className="mt-1.5">
+                          {delta < 0 ? (
+                            <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              ↓ {delta}% Improved
+                            </span>
+                          ) : delta > 0 ? (
+                            <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                              ↑ +{delta}% Spreading
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-700/60 text-slate-300 border border-slate-600">
+                              → Unchanged
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1 font-mono">
-                      <span>📍 {pin.lat.toFixed(3)}, {pin.lon.toFixed(3)}</span>
-                      <span>{pin.tank_id} · {pin.spray_volume_ml} mL · {pin.timestamp}</span>
-                    </div>
-                  </div>
-                );
-              })
+                  );
+                });
+              })()
             )}
           </div>
         </div>

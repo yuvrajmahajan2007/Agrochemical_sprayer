@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import 'leaflet.heat';
 
 const GOOGLE_HYBRID_URL =
   'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}';
@@ -20,6 +21,17 @@ function getSeverityColor(severity) {
   return '#f59e0b';
 }
 
+function getHeatIntensity(pin) {
+  const s = (pin?.severity || '').toUpperCase();
+  const pct = Number(pin?.infected_area_pct ?? pin?.affected_area_pct ?? 0);
+  if (s === 'HEALTHY' && pct <= 0) return null; // Exclude healthy zero-infection scans from outbreak heat
+  if (s === 'HIGH') return Math.max(0.9, Math.min(1.0, pct / 100));
+  if (s === 'MEDIUM' || s === 'MODERATE') return Math.max(0.6, Math.min(0.85, pct / 100));
+  if (s === 'LOW') return Math.max(0.35, Math.min(0.55, pct / 100));
+  if (pct > 0) return Math.max(0.35, Math.min(0.95, pct / 100));
+  return 0.05;
+}
+
 function escapeHtml(val) {
   return String(val ?? '')
     .replace(/&/g, '&amp;')
@@ -33,11 +45,13 @@ export default function FieldSatelliteMap({
   selectedPinId = null,
   flyNonce = 0,
   onSelectPin,
+  viewMode = 'both', // 'markers' | 'heatmap' | 'both'
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const tileLayerRef = useRef(null);
   const markersLayerRef = useRef(null);
+  const heatLayerRef = useRef(null);
   const markerByIdRef = useRef({});
   const [layerMode, setLayerMode] = useState('satellite'); // 'satellite' | 'street'
 
@@ -71,6 +85,10 @@ export default function FieldSatelliteMap({
 
     return () => {
       clearTimeout(resizeTimer);
+      if (heatLayerRef.current) {
+        map.removeLayer(heatLayerRef.current);
+        heatLayerRef.current = null;
+      }
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
@@ -104,7 +122,7 @@ export default function FieldSatelliteMap({
     tileLayerRef.current = nextLayer;
   }, [layerMode]);
 
-  // Plot geotagged scan markers & auto-fit bounds
+  // Plot geotagged scan markers & outbreak heatmap, and auto-fit bounds
   useEffect(() => {
     const map = mapRef.current;
     const group = markersLayerRef.current;
@@ -112,6 +130,11 @@ export default function FieldSatelliteMap({
 
     group.clearLayers();
     markerByIdRef.current = {};
+
+    if (heatLayerRef.current) {
+      map.removeLayer(heatLayerRef.current);
+      heatLayerRef.current = null;
+    }
 
     const validScans = scans.filter((pin) => {
       const lng = getPinLng(pin);
@@ -128,7 +151,10 @@ export default function FieldSatelliteMap({
       return;
     }
 
+    const showMarkers = viewMode === 'markers' || viewMode === 'both';
+    const showHeatmap = viewMode === 'heatmap' || viewMode === 'both';
     const latLngs = [];
+    const heatPoints = [];
 
     validScans.forEach((pin, idx) => {
       const rawLng = getPinLng(pin);
@@ -142,46 +168,74 @@ export default function FieldSatelliteMap({
       const lat = hasDup ? pin.lat + ((idx % 3) - 1) * 0.00006 : pin.lat;
       const lng = hasDup ? rawLng + (((Math.floor(idx / 3)) % 3) - 1) * 0.00006 : rawLng;
 
-      const color = getSeverityColor(pin.severity);
-      const isSelected = selectedPinId === pin.id;
-
-      const marker = L.circleMarker([lat, lng], {
-        radius: isSelected ? 10 : 8,
-        color: isSelected ? '#ffffff' : '#0f172a',
-        weight: isSelected ? 2.5 : 2,
-        fillColor: color,
-        fillOpacity: 0.92,
-      });
-
-      const popupHtml = `
-        <div style="min-width:200px;font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.45;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-            <strong style="color:#ffffff;font-size:13px;">${escapeHtml(pin.crop)} — ${escapeHtml(pin.disease)}</strong>
-          </div>
-          <div style="display:inline-block;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;background:${color}26;color:${color};border:1px solid ${color}55;margin-bottom:6px;">
-            ${escapeHtml(pin.severity)} · ${escapeHtml(pin.affected_area_pct ?? 0)}% infected
-          </div>
-          <div style="font-size:11px;color:#cbd5e1;display:grid;gap:3px;">
-            <div><strong>Tank &amp; Dose:</strong> ${escapeHtml(pin.tank_id || 'NONE')} · ${escapeHtml(pin.spray_volume_ml ?? 0)} mL</div>
-            <div><strong>Time:</strong> ${escapeHtml(pin.timestamp || '—')}</div>
-            <div style="font-family:ui-monospace,monospace;color:#94a3b8;">📍 ${pin.lat.toFixed(5)}, ${rawLng.toFixed(5)}</div>
-          </div>
-        </div>
-      `;
-
-      marker.bindPopup(popupHtml, {
-        className: 'spraybot-dark-popup',
-        maxWidth: 280,
-      });
-
-      marker.on('click', () => {
-        if (onSelectPin) onSelectPin(pin.id);
-      });
-
-      marker.addTo(group);
-      markerByIdRef.current[pin.id] = marker;
       latLngs.push([lat, lng]);
+
+      const intensity = getHeatIntensity(pin);
+      if (intensity !== null) {
+        heatPoints.push([lat, lng, intensity]);
+      }
+
+      if (showMarkers) {
+        const color = getSeverityColor(pin.severity);
+        const isSelected = selectedPinId === pin.id;
+
+        const marker = L.circleMarker([lat, lng], {
+          radius: isSelected ? 10 : 8,
+          color: isSelected ? '#ffffff' : '#0f172a',
+          weight: isSelected ? 2.5 : 2,
+          fillColor: color,
+          fillOpacity: 0.92,
+        });
+
+        const popupHtml = `
+          <div style="min-width:200px;font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.45;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+              <strong style="color:#ffffff;font-size:13px;">${escapeHtml(pin.crop)} — ${escapeHtml(pin.disease)}</strong>
+            </div>
+            <div style="display:inline-block;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:700;background:${color}26;color:${color};border:1px solid ${color}55;margin-bottom:6px;">
+              ${escapeHtml(pin.severity)} · ${escapeHtml(pin.affected_area_pct ?? 0)}% infected
+            </div>
+            <div style="font-size:11px;color:#cbd5e1;display:grid;gap:3px;">
+              <div><strong>Tank &amp; Dose:</strong> ${escapeHtml(pin.tank_id || 'NONE')} · ${escapeHtml(pin.spray_volume_ml ?? 0)} mL</div>
+              <div><strong>Time:</strong> ${escapeHtml(pin.timestamp || '—')}</div>
+              <div style="font-family:ui-monospace,monospace;color:#94a3b8;">📍 ${pin.lat.toFixed(5)}, ${rawLng.toFixed(5)}</div>
+            </div>
+          </div>
+        `;
+
+        marker.bindPopup(popupHtml, {
+          className: 'spraybot-dark-popup',
+          maxWidth: 280,
+        });
+
+        marker.on('click', () => {
+          if (onSelectPin) onSelectPin(pin.id);
+        });
+
+        marker.addTo(group);
+        markerByIdRef.current[pin.id] = marker;
+      }
     });
+
+    if (showHeatmap && heatPoints.length > 0) {
+      const heatFn = L.heatLayer || (typeof window !== 'undefined' && window.L?.heatLayer);
+      if (typeof heatFn === 'function') {
+        const layer = heatFn(heatPoints, {
+          radius: 30,
+          blur: 22,
+          maxZoom: 17,
+          max: 1.0,
+          gradient: {
+            0.2: '#22c55e',
+            0.45: '#facc15',
+            0.7: '#f97316',
+            1.0: '#ef4444',
+          },
+        });
+        layer.addTo(map);
+        heatLayerRef.current = layer;
+      }
+    }
 
     if (latLngs.length === 1) {
       map.setView(latLngs[0], 16);
@@ -189,7 +243,7 @@ export default function FieldSatelliteMap({
       const bounds = L.latLngBounds(latLngs);
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 17 });
     }
-  }, [scans]);
+  }, [scans, viewMode]);
 
   // Smoothly fly to marker & open popup when a ledger card is clicked
   useEffect(() => {
