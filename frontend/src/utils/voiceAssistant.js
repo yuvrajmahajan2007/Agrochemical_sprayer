@@ -73,7 +73,13 @@ function formatCropName(result, voiceLang) {
   return rawCrop;
 }
 
-export function buildVoiceSummary(result, voiceLang = 'mr-IN', driftLockoutActive = false) {
+export function buildVoiceSummary(
+  result,
+  voiceLang = 'mr-IN',
+  driftLockoutActive = false,
+  rainAlert = false,
+  hoursUntilRain = null
+) {
   if (!result) return '';
 
   const isNoPlant =
@@ -84,7 +90,7 @@ export function buildVoiceSummary(result, voiceLang = 'mr-IN', driftLockoutActiv
     Boolean(result.is_unsupported_crop) || result.status === 'UNSUPPORTED_CROP';
   const isLockout = Boolean(result.weather_lockout) || Boolean(driftLockoutActive);
   const isSpraying =
-    !isNoPlant && !isUnsupported && !isLockout && result.spray_decision === 'ON';
+    !isNoPlant && !isUnsupported && !isLockout && !rainAlert && result.spray_decision === 'ON';
 
   const crop = formatCropName(result, voiceLang);
   const disease = result.disease_label || result.disease || 'Unknown';
@@ -109,6 +115,17 @@ export function buildVoiceSummary(result, voiceLang = 'mr-IN', driftLockoutActiv
       return 'यह फसल समर्थित नहीं है। नोजल बंद हैं।';
     }
     return 'Unsupported crop detected. Nozzles remain OFF.';
+  }
+
+  if (rainAlert) {
+    const hrs = hoursUntilRain ?? 6;
+    if (voiceLang === 'mr-IN') {
+      return `सावधान! पुढील ${hrs} तासांत पावसाची शक्यता आहे. औषध वाहून जाऊ नये म्हणून स्प्रे करणे टाळा.`;
+    }
+    if (voiceLang === 'hi-IN') {
+      return `सावधान! अगले ${hrs} घंटों में बारिश की संभावना है। दवाई धुलने से बचाने के लिए स्प्रे टाल दें।`;
+    }
+    return `Warning: rain expected in about ${hrs} hours. Postpone spraying to prevent chemical wash-off.`;
   }
 
   if (isLockout) {
@@ -150,7 +167,7 @@ export function stopVoiceSpeech() {
 export function speakScanSummary(
   result,
   voiceLang = 'mr-IN',
-  { force = false, muted = false, driftLockout = false } = {}
+  { force = false, muted = false, driftLockout = false, rainAlert = false, hoursUntilRain = null } = {}
 ) {
   if (typeof window === 'undefined' || !window.speechSynthesis) {
     return false;
@@ -159,7 +176,7 @@ export function speakScanSummary(
     return false;
   }
 
-  const text = buildVoiceSummary(result, voiceLang, driftLockout);
+  const text = buildVoiceSummary(result, voiceLang, driftLockout, rainAlert, hoursUntilRain);
   if (!text) return false;
 
   // Cancel any ongoing utterance so alerts never overlap

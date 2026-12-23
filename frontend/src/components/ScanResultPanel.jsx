@@ -21,6 +21,8 @@ export default function ScanResultPanel({
   canopyHeightCm = 30,
   onCanopyHeightChange,
   printTrigger = 0,
+  rainAlert = false,
+  hoursUntilRain = null,
 }) {
   const { t } = useI18n();
   const [viewMode, setViewMode] = useState('overlay'); // 'overlay' | 'mask'
@@ -124,6 +126,8 @@ export default function ScanResultPanel({
       force: true,
       muted: false,
       driftLockout: isDriftLockout,
+      rainAlert,
+      hoursUntilRain,
     });
   };
 
@@ -134,9 +138,11 @@ export default function ScanResultPanel({
       speakScanSummary(result, voiceLang, {
         muted: voiceMuted,
         driftLockout: isDriftLockout,
+        rainAlert,
+        hoursUntilRain,
       });
     }
-  }, [result, voiceLang, voiceMuted, isDriftLockout]);
+  }, [result, voiceLang, voiceMuted, isDriftLockout, rainAlert, hoursUntilRain]);
 
   useEffect(() => {
     return () => stopVoiceSpeech();

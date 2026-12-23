@@ -3,6 +3,7 @@ import { useI18n } from '../i18n/index.jsx';
 import ScanResultPanel from '../components/ScanResultPanel.jsx';
 import FieldSatelliteMap from '../components/FieldSatelliteMap.jsx';
 import { API_BASE, apiFetch } from '../api.js';
+import { fetchLiveWeather } from '../utils/weatherService.js';
 
 export default function ScanPage() {
   const { t, lang, setLang } = useI18n();
@@ -25,6 +26,28 @@ export default function ScanPage() {
   // HC-SR04 Ultrasonic Canopy Height & Wind Sensor Fusion state
   const [windSpeedKmh, setWindSpeedKmh] = useState(6.0);
   const [canopyHeightCm, setCanopyHeightCm] = useState(30);
+  const [liveWeather, setLiveWeather] = useState(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [manualWindOverride, setManualWindOverride] = useState(false);
+
+  const refreshLiveWeather = useCallback(
+    async (latVal, lonVal) => {
+      setWeatherLoading(true);
+      const w = await fetchLiveWeather(latVal, lonVal);
+      setWeatherLoading(false);
+      if (w) {
+        setLiveWeather(w);
+        if (!manualWindOverride) {
+          setWindSpeedKmh(Number(w.windSpeedKmh));
+        }
+      }
+    },
+    [manualWindOverride]
+  );
+
+  useEffect(() => {
+    refreshLiveWeather(coords?.lat, coords?.lon);
+  }, [coords?.lat, coords?.lon, refreshLiveWeather]);
 
   const [tankLevels, setTankLevels] = useState(() => {
     try {
@@ -254,7 +277,11 @@ export default function ScanPage() {
         { onWakeup: () => setLoadingText('Waking up AI engine, retrying...') }
       );
       setResult(data);
-      if (data?.weather?.wind_speed_kmh !== undefined && data?.weather?.wind_speed_kmh !== null) {
+      if (
+        !manualWindOverride &&
+        data?.weather?.wind_speed_kmh !== undefined &&
+        data?.weather?.wind_speed_kmh !== null
+      ) {
         setWindSpeedKmh(Number(data.weather.wind_speed_kmh));
       }
 
@@ -414,6 +441,88 @@ export default function ScanPage() {
           </button>
         </div>
       </div>
+
+      {/* Live Weather Guard Strip (Open-Meteo Free API) */}
+      <div className="bg-slate-800/80 border border-slate-700 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-bold text-sky-300 flex items-center gap-1.5">
+            <span>🌦️</span>
+            <span>Live Weather Guard</span>
+          </span>
+          {liveWeather ? (
+            <>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono">
+                💨 {liveWeather.windSpeedKmh.toFixed(1)} km/h
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono">
+                🌡️ {liveWeather.tempC.toFixed(1)} °C
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-mono">
+                💧 {Math.round(liveWeather.humidityPct)}%
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-lg border font-mono ${
+                  liveWeather.rainAlert
+                    ? 'bg-rose-500/20 border-rose-500/40 text-rose-300 font-semibold'
+                    : 'bg-slate-900 border-slate-700 text-slate-200'
+                }`}
+              >
+                🌧️ 6h Rain: {Math.round(liveWeather.maxRainProb6h)}%
+              </span>
+            </>
+          ) : (
+            <span className="text-slate-400">
+              {weatherLoading ? 'Fetching live Open-Meteo weather...' : 'Weather unavailable (using fallback)'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {liveWeather?.rainAlert && (
+            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 border border-amber-500/50 text-amber-200">
+              ⚠️ Rain Lockout: Postpone Spray (~{liveWeather.hoursUntilRain}h)
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setManualWindOverride((prev) => {
+                const next = !prev;
+                if (!next && liveWeather) {
+                  setWindSpeedKmh(Number(liveWeather.windSpeedKmh));
+                }
+                return next;
+              });
+            }}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              manualWindOverride
+                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+            }`}
+            title="Toggle manual wind simulation override for Drift Lockout testing"
+          >
+            {manualWindOverride ? 'Manual Override: ON' : 'Manual Override'}
+          </button>
+          <button
+            type="button"
+            onClick={() => refreshLiveWeather(coords?.lat, coords?.lon)}
+            disabled={weatherLoading}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 hover:bg-slate-700 border border-slate-700 text-slate-300 disabled:opacity-50 transition"
+          >
+            {weatherLoading ? 'Syncing...' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {liveWeather?.rainAlert && (
+        <div className="bg-amber-500/15 border border-amber-500/40 rounded-xl px-4 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+          <span>🌧️</span>
+          <span>
+            <strong>Rain Lockout: Postpone Spray</strong> — Rain expected in ~{liveWeather.hoursUntilRain}{' '}
+            {liveWeather.hoursUntilRain === 1 ? 'hour' : 'hours'} ({Math.round(liveWeather.maxRainProb6h)}% probability). Postpone spraying to prevent chemical wash-off.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* Upload & Input Column */}
@@ -648,9 +757,14 @@ export default function ScanPage() {
               totalSavedMl={totalSavedMl}
               onResetTanks={handleResetTanks}
               windSpeedKmh={windSpeedKmh}
-              onWindChange={setWindSpeedKmh}
+              onWindChange={(val) => {
+                setManualWindOverride(true);
+                setWindSpeedKmh(val);
+              }}
               canopyHeightCm={canopyHeightCm}
               onCanopyHeightChange={setCanopyHeightCm}
+              rainAlert={Boolean(liveWeather?.rainAlert)}
+              hoursUntilRain={liveWeather?.hoursUntilRain ?? null}
             />
           ) : (
             <div className="bg-slate-800/40 border border-slate-700/60 rounded-2xl p-12 text-center text-slate-400 flex flex-col items-center justify-center h-full min-h-[400px]">
