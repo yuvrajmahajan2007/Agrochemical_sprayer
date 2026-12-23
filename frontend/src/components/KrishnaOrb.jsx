@@ -25,6 +25,8 @@ export default function KrishnaOrb({ context = {}, onAction }) {
   const alwaysOnRef = useRef(false);
   const awaitingCommandRef = useRef(false);
   const processingRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const restartLoopRef = useRef(null);
   const contextRef = useRef(context);
   const onActionRef = useRef(onAction);
 
@@ -65,6 +67,7 @@ export default function KrishnaOrb({ context = {}, onAction }) {
     // Instant zero-latency emergency stop
     if (isEmergencyStopCommand(cleaned)) {
       stopVoiceSpeech();
+      stopListening();
       if (onActionRef.current) onActionRef.current('ROVER_STOP');
       const stopMsg =
         lang === 'mr-IN'
@@ -74,9 +77,16 @@ export default function KrishnaOrb({ context = {}, onAction }) {
           : 'Emergency stop! Rover halted.';
       setReply(stopMsg);
       setOrbState('speaking');
+      isSpeakingRef.current = true;
       speakText(stopMsg, lang, {
         muted: false,
-        onEnd: () => setOrbState('idle'),
+        onEnd: () => {
+          isSpeakingRef.current = false;
+          setOrbState('idle');
+          if (alwaysOnRef.current && restartLoopRef.current) {
+            setTimeout(() => restartLoopRef.current?.(), 250);
+          }
+        },
       });
       return;
     }
@@ -91,12 +101,19 @@ export default function KrishnaOrb({ context = {}, onAction }) {
       if (res.action && res.action !== 'NONE' && onActionRef.current) {
         onActionRef.current(res.action);
       }
+      // Echo Guard: pause SpeechRecognition while Krishna is speaking
+      stopListening();
       setOrbState('speaking');
+      isSpeakingRef.current = true;
       speakText(res.reply, lang, {
         muted: false,
         onEnd: () => {
+          isSpeakingRef.current = false;
           setOrbState('idle');
           processingRef.current = false;
+          if (alwaysOnRef.current && restartLoopRef.current) {
+            setTimeout(() => restartLoopRef.current?.(), 250);
+          }
         },
       });
     } catch {
@@ -108,10 +125,14 @@ export default function KrishnaOrb({ context = {}, onAction }) {
           : 'Could not reach Krishna AI right now.';
       setErrorMsg(fallback);
       setReply(fallback);
+      isSpeakingRef.current = false;
       setOrbState('idle');
       processingRef.current = false;
+      if (alwaysOnRef.current && restartLoopRef.current) {
+        setTimeout(() => restartLoopRef.current?.(), 250);
+      }
     }
-  }, []);
+  }, [stopListening]);
 
   const startSingleListen = useCallback(() => {
     if (!supported) {
@@ -170,22 +191,26 @@ export default function KrishnaOrb({ context = {}, onAction }) {
     }
   }, [supported, stopListening, handleUtterance]);
 
-  // Continuous Always-On Wake Word loop ("Chal Krishna")
+  // Continuous Always-On Wake Word loop ("Krishna")
   useEffect(() => {
     if (!alwaysOn || !supported) {
       awaitingCommandRef.current = false;
+      restartLoopRef.current = null;
       return;
     }
 
     let cancelled = false;
     const startLoop = () => {
-      if (cancelled || !alwaysOnRef.current) return;
+      if (cancelled || !alwaysOnRef.current || isSpeakingRef.current || processingRef.current) {
+        return;
+      }
       stopListening();
       const lang = getStoredVoiceLang();
       const rec = createSpeechRecognition(lang, true);
       if (!rec) return;
 
       rec.onresult = (event) => {
+        if (isSpeakingRef.current) return;
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const text = (event.results[i][0]?.transcript || '').trim();
           const isFinal = event.results[i].isFinal;
@@ -227,7 +252,7 @@ export default function KrishnaOrb({ context = {}, onAction }) {
       };
 
       rec.onend = () => {
-        if (!cancelled && alwaysOnRef.current) {
+        if (!cancelled && alwaysOnRef.current && !isSpeakingRef.current && !processingRef.current) {
           setTimeout(startLoop, 300);
         }
       };
@@ -240,10 +265,12 @@ export default function KrishnaOrb({ context = {}, onAction }) {
       }
     };
 
+    restartLoopRef.current = startLoop;
     startLoop();
 
     return () => {
       cancelled = true;
+      restartLoopRef.current = null;
       stopListening();
     };
   }, [alwaysOn, supported, stopListening, handleUtterance]);
@@ -309,11 +336,17 @@ export default function KrishnaOrb({ context = {}, onAction }) {
                 : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
             }`}
           >
-            <span>Hands-Free: &ldquo;Chal Krishna&rdquo;</span>
+            <span>Wake on &ldquo;Krishna&rdquo;</span>
             <span className={alwaysOn ? 'text-cyan-300 font-bold' : 'text-slate-500'}>
               {alwaysOn ? 'ON' : 'OFF'}
             </span>
           </button>
+
+          {alwaysOn && orbState === 'idle' && (
+            <p className="text-[11px] text-cyan-300/90 text-center">
+              Say &ldquo;Krishna&rdquo; to wake
+            </p>
+          )}
 
           {!supported && (
             <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">

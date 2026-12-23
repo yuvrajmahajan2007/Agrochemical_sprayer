@@ -2,11 +2,11 @@ import { apiFetch } from '../api.js';
 import { getStoredVoiceLang, speakText, stopVoiceSpeech } from './voiceAssistant.js';
 
 const WAKE_WORD_PATTERNS = [
-  'chal krishna',
-  'hey krishna',
   'krishna',
-  'चल कृष्णा',
+  'krushna',
+  'krish',
   'कृष्णा',
+  'कृष्ण',
 ];
 
 const EMERGENCY_STOP_PATTERNS = [
