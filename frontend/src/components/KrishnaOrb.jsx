@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  NETWORK_ERROR_HINT,
   createSpeechRecognition,
+  formatMicErrorMessage,
   getStoredVoiceLang,
   isEmergencyStopCommand,
   isSpeechRecognitionSupported,
@@ -19,6 +21,7 @@ export default function KrishnaOrb({ context = {}, onAction }) {
   const [reply, setReply] = useState('');
   const [safetyBlocked, setSafetyBlocked] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [textInput, setTextInput] = useState('');
 
   const supported = isSpeechRecognitionSupported();
   const recognitionRef = useRef(null);
@@ -27,6 +30,8 @@ export default function KrishnaOrb({ context = {}, onAction }) {
   const processingRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const restartLoopRef = useRef(null);
+  const networkErrorsRef = useRef(0);
+  const backoffTimerRef = useRef(null);
   const contextRef = useRef(context);
   const onActionRef = useRef(onAction);
 
@@ -168,7 +173,7 @@ export default function KrishnaOrb({ context = {}, onAction }) {
 
     rec.onerror = (event) => {
       if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        setErrorMsg(`Mic error: ${event.error}`);
+        setErrorMsg(formatMicErrorMessage(event.error));
       }
       setOrbState('idle');
     };
@@ -200,6 +205,8 @@ export default function KrishnaOrb({ context = {}, onAction }) {
     }
 
     let cancelled = false;
+    networkErrorsRef.current = 0;
+
     const startLoop = () => {
       if (cancelled || !alwaysOnRef.current || isSpeakingRef.current || processingRef.current) {
         return;
@@ -209,7 +216,10 @@ export default function KrishnaOrb({ context = {}, onAction }) {
       const rec = createSpeechRecognition(lang, true);
       if (!rec) return;
 
+      let hadNetworkError = false;
+
       rec.onresult = (event) => {
+        networkErrorsRef.current = 0;
         if (isSpeakingRef.current) return;
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const text = (event.results[i][0]?.transcript || '').trim();
@@ -247,21 +257,37 @@ export default function KrishnaOrb({ context = {}, onAction }) {
         }
       };
 
-      rec.onerror = () => {
-        // silent restart handled in onend
+      rec.onerror = (event) => {
+        if (event.error === 'network') {
+          hadNetworkError = true;
+          networkErrorsRef.current += 1;
+          setErrorMsg(NETWORK_ERROR_HINT);
+          if (networkErrorsRef.current >= 2) {
+            setExpanded(true);
+            setAlwaysOn(false);
+            setOrbState('idle');
+          }
+        }
       };
 
       rec.onend = () => {
-        if (!cancelled && alwaysOnRef.current && !isSpeakingRef.current && !processingRef.current) {
-          setTimeout(startLoop, 300);
+        if (cancelled || !alwaysOnRef.current || isSpeakingRef.current || processingRef.current) {
+          return;
         }
+        if (hadNetworkError && networkErrorsRef.current >= 2) {
+          return;
+        }
+        const delayMs = hadNetworkError ? 3000 : 300;
+        if (backoffTimerRef.current) clearTimeout(backoffTimerRef.current);
+        backoffTimerRef.current = setTimeout(startLoop, delayMs);
       };
 
       recognitionRef.current = rec;
       try {
         rec.start();
       } catch {
-        setTimeout(startLoop, 500);
+        if (backoffTimerRef.current) clearTimeout(backoffTimerRef.current);
+        backoffTimerRef.current = setTimeout(startLoop, 500);
       }
     };
 
@@ -271,6 +297,10 @@ export default function KrishnaOrb({ context = {}, onAction }) {
     return () => {
       cancelled = true;
       restartLoopRef.current = null;
+      if (backoffTimerRef.current) {
+        clearTimeout(backoffTimerRef.current);
+        backoffTimerRef.current = null;
+      }
       stopListening();
     };
   }, [alwaysOn, supported, stopListening, handleUtterance]);
@@ -383,6 +413,33 @@ export default function KrishnaOrb({ context = {}, onAction }) {
           )}
 
           {errorMsg && <p className="text-[11px] text-rose-300">{errorMsg}</p>}
+
+          {/* Quick Text Input Fallback */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const msg = textInput.trim();
+              if (!msg || orbState === 'thinking') return;
+              setTextInput('');
+              handleUtterance(msg);
+            }}
+            className="flex items-center gap-1.5 pt-1 border-t border-slate-800"
+          >
+            <input
+              type="text"
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              placeholder="Ask Krishna..."
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-cyan-500"
+            />
+            <button
+              type="submit"
+              disabled={!textInput.trim() || orbState === 'thinking'}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white transition"
+            >
+              Send
+            </button>
+          </form>
         </div>
       )}
 

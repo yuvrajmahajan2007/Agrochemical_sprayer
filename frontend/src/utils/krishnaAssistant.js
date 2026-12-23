@@ -20,6 +20,14 @@ const EMERGENCY_STOP_PATTERNS = [
   'बंद कर',
 ];
 
+export const NETWORK_ERROR_HINT =
+  'Speech service unreachable (use Chrome/Edge with internet, or type below).';
+
+export function formatMicErrorMessage(errorCode) {
+  if (errorCode === 'network') return NETWORK_ERROR_HINT;
+  return `Mic error: ${errorCode}`;
+}
+
 export function isSpeechRecognitionSupported() {
   if (typeof window === 'undefined') return false;
   return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
